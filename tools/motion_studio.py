@@ -160,6 +160,7 @@ GEN_PATH_FIELDS = {
     "mhr-game-dir": "read-dir", "mhr-extract-dir": "write-dir", "mhr-list-path": "read-file",
 }
 CONFIG_FIELDS = {"dir", "model", *PATH_FIELDS.values(), *GEN_PATH_FIELDS,
+                 "roam-keys",
                  *(f"motion-lastdir:{mode}" for mode in ("cv-dir", "cv-out", "model"))}
 MODEL_ROOT = os.path.join(DATA, "模型")
 OUT_ROOT = os.path.join(DATA, "测试用模型")
@@ -3513,6 +3514,23 @@ class Api:
 
     def __init__(self, port):
         self.port = port
+        self.fullscreen = False
+
+    def toggle_fullscreen(self):
+        try:
+            import webview
+            window = webview.windows[0]
+            current = urllib.parse.urlsplit(window.get_current_url() or "")
+            if current.scheme != "http" or current.netloc != f"127.0.0.1:{self.port}":
+                return {"error": "仅工坊页面可以切换全屏"}
+            self.fullscreen = not self.fullscreen
+            try:
+                window.toggle_fullscreen()
+            except Exception:
+                window.fullscreen = self.fullscreen
+            return {"ok": True, "fullscreen": self.fullscreen}
+        except Exception as exc:
+            return {"error": str(exc)}
 
     def pick_folder(self):
         try:

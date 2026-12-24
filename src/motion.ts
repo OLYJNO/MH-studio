@@ -611,6 +611,12 @@ function terrainParamValue(id: string, dflt: number): number {
   return el ? Number(el.value) : dflt
 }
 
+/** 地面颜色（平地与起伏地形共用同一个取色器） */
+function groundColorHex(): string {
+  const el = document.getElementById('lv-terrain-color') as HTMLInputElement | null
+  return el?.value || '#3c4356'
+}
+
 function buildTerrainGeometry(): THREE.PlaneGeometry {
   const amp = terrainParamValue('lv-terrain-amp', 0.4)
   const freq = terrainParamValue('lv-terrain-freq', 0.5)
@@ -638,8 +644,7 @@ function addTerrainMesh(): void {
   // 透明度跟随「地面透明度」滑杆（0 = 不透明，100 = 隐藏 → opacity 1-t）
   const alphaEl = document.getElementById('lv-ground-alpha') as HTMLInputElement | null
   const t = alphaEl ? Number(alphaEl.value) / 100 : 0.5
-  const colorEl = document.getElementById('lv-terrain-color') as HTMLInputElement | null
-  const color = new THREE.Color(colorEl?.value || '#4a5568')
+  const color = new THREE.Color(groundColorHex())
   const mat = new THREE.MeshStandardMaterial({
     color,
     roughness: 1,
@@ -805,6 +810,284 @@ function smoothLevel(): number {
   return el ? Number(el.value) : 0
 }
 
+// ---------------------------------------------------------------- 摄像机漫游
+// 预览界面的自由相机：WASD 在水平面内前后/左右平移（相对当前视线方向），空格上升，
+// Shift 下降；左键拖拽原地转向。点视口右侧「漫游视角」按钮开启，再点一次切回原
+// 摄像机视角（进入漫游时保存的位置/朝向/轨道目标会原样恢复）。
+// 按键在「程序设置」里重映射，绑定随其它配置一起存进 motion-studio.json 的 roam-keys。
+
+type RoamAction = 'forward' | 'back' | 'left' | 'right' | 'up' | 'down'
+const ROAM_ACTIONS: readonly RoamAction[] = ['forward', 'back', 'left', 'right', 'up', 'down']
+const ROAM_ACTION_LABELS: Record<RoamAction, string> = {
+  forward: '前进', back: '后退', left: '左移', right: '右移', up: '上升', down: '下降',
+}
+const ROAM_DEFAULT_KEYS: Record<RoamAction, string> = {
+  forward: 'KeyW', back: 'KeyS', left: 'KeyA', right: 'KeyD', up: 'Space', down: 'ShiftLeft',
+}
+const ROAM_KEYS_STORAGE = 'motion-roam-keys'
+const ROAM_CONFIG_FIELD = 'roam-keys'
+/** 漫游移动速度（场景单位/秒）：模型体量约 1~4 单位，2.6 走起来不飘 */
+const ROAM_SPEED = 2.6
+
+let roamKeys: Record<RoamAction, string> = { ...ROAM_DEFAULT_KEYS }
+let roamEnabled = false
+/** 程序设置里正在等待按键的绑定项（非 null 时键盘事件只用于捕获，不驱动移动） */
+let roamBindingCapture: RoamAction | null = null
+const roamPressed = new Set<string>()
+const roamSaved = {
+  pos: new THREE.Vector3(), quat: new THREE.Quaternion(), target: new THREE.Vector3(), valid: false,
+}
+let roamYaw = 0
+let roamPitch = 0
+
+// 视角焦距（FOV）与初始取景机位：重置相机位置 = 回到最近一次「适应视图」/载入模型时的机位
+const CAM_DEFAULT_FOV = 38
+const camHome = {
+  pos: new THREE.Vector3(1.6, 1.2, 3.2),
+  quat: new THREE.Quaternion(),
+  target: new THREE.Vector3(0, 0, 0),
+  valid: false,
+}
+
+function captureCameraHome(): void {
+  if (!camera || !controls) return
+  camHome.pos.copy(camera.position)
+  camHome.quat.copy(camera.quaternion)
+  camHome.target.copy(controls.target)
+  camHome.valid = true
+}
+
+function resetCameraPosition(): void {
+  if (!camera || !controls || !camHome.valid) return
+  camera.position.copy(camHome.pos)
+  camera.quaternion.copy(camHome.quat)
+  controls.target.copy(camHome.target)
+  if (roamEnabled) {
+    // 漫游中重置：同步转向角，保持在漫游模式继续用键盘平移
+    const euler = new THREE.Euler().setFromQuaternion(camera.quaternion, 'YXZ')
+    roamYaw = euler.y
+    roamPitch = euler.x
+  } else {
+    controls.update()
+  }
+  camera.updateMatrixWorld()
+}
+
+function setCameraFov(value: number): void {
+  if (!camera) return
+  const fov = Math.max(12, Math.min(100, Number.isFinite(value) ? value : CAM_DEFAULT_FOV))
+  camera.fov = fov
+  camera.updateProjectionMatrix()
+  const slider = document.getElementById('cam-fov') as HTMLInputElement | null
+  const rounded = Math.round(fov)
+  if (slider && Number(slider.value) !== rounded) slider.value = String(rounded)
+  const out = document.getElementById('cam-fov-v')
+  if (out) out.textContent = `${rounded}°`
+}
+
+function resetCameraFov(): void {
+  setCameraFov(CAM_DEFAULT_FOV)
+}
+
+function bindCameraControls(): void {
+  const fov = document.getElementById('cam-fov') as HTMLInputElement | null
+  fov?.addEventListener('input', () => setCameraFov(Number(fov.value)))
+  document.getElementById('btn-cam-reset')?.addEventListener('click', () => resetCameraPosition())
+  document.getElementById('btn-fov-reset')?.addEventListener('click', () => resetCameraFov())
+  setCameraFov(camera ? camera.fov : CAM_DEFAULT_FOV)
+}
+
+function roamKeyLabel(code: string): string {
+  if (!code) return '未绑定'
+  const named: Record<string, string> = {
+    Space: '空格', ShiftLeft: '左 Shift', ShiftRight: '右 Shift',
+    ControlLeft: '左 Ctrl', ControlRight: '右 Ctrl', AltLeft: '左 Alt', AltRight: '右 Alt',
+    ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→',
+    Enter: '回车', NumpadEnter: '小键盘回车', Escape: 'Esc', Tab: 'Tab', Backspace: '退格',
+    CapsLock: 'CapsLock', Insert: 'Insert', Delete: 'Delete', Home: 'Home', End: 'End',
+    PageUp: 'PageUp', PageDown: 'PageDown',
+  }
+  if (named[code]) return named[code]
+  if (code.startsWith('Key')) return code.slice(3)
+  if (code.startsWith('Digit')) return code.slice(5)
+  if (code.startsWith('Numpad')) return `小键盘 ${code.slice(6)}`
+  return code
+}
+
+/** 左右修饰键视为同一物理键：默认绑左 Shift 时右 Shift 也能下降 */
+function roamCodeMatches(binding: string, code: string): boolean {
+  if (binding === code) return true
+  const pairs: Record<string, readonly [string, string]> = {
+    Shift: ['ShiftLeft', 'ShiftRight'], Control: ['ControlLeft', 'ControlRight'], Alt: ['AltLeft', 'AltRight'],
+  }
+  for (const [prefix, [a, b]] of Object.entries(pairs)) {
+    if (binding.startsWith(prefix) && code.startsWith(prefix)) {
+      return (binding === a || binding === b) && (code === a || code === b)
+    }
+  }
+  return false
+}
+
+function roamActionFor(code: string): RoamAction | null {
+  for (const action of ROAM_ACTIONS) {
+    if (roamCodeMatches(roamKeys[action], code)) return action
+  }
+  return null
+}
+
+function normalizeRoamKeys(raw: unknown): Record<RoamAction, string> | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const obj = raw as Record<string, unknown>
+  const out = { ...ROAM_DEFAULT_KEYS }
+  let any = false
+  for (const action of ROAM_ACTIONS) {
+    const value = obj[action]
+    if (typeof value === 'string' && value && value.length <= 40) {
+      out[action] = value
+      any = true
+    }
+  }
+  return any ? out : null
+}
+
+function loadRoamKeys(configRaw?: unknown): void {
+  let parsed: unknown = null
+  if (typeof configRaw === 'string' && configRaw.trim()) {
+    try { parsed = JSON.parse(configRaw) } catch { parsed = null }
+  } else if (configRaw && typeof configRaw === 'object') {
+    parsed = configRaw
+  }
+  if (!parsed) {
+    try { parsed = JSON.parse(localStorage.getItem(ROAM_KEYS_STORAGE) || 'null') } catch { parsed = null }
+  }
+  const next = normalizeRoamKeys(parsed)
+  if (next) roamKeys = next
+  refreshRoamUi()
+}
+
+async function persistRoamKeys(): Promise<void> {
+  try { localStorage.setItem(ROAM_KEYS_STORAGE, JSON.stringify(roamKeys)) } catch { /* 隐私模式忽略 */ }
+  refreshRoamUi()
+  if (!serverOk) return
+  try {
+    await writeStudioConfig({ [ROAM_CONFIG_FIELD]: JSON.stringify(roamKeys) })
+  } catch (e) {
+    setStatus(`漫游按键保存失败：${e instanceof Error ? e.message : String(e)}`)
+  }
+}
+
+function refreshRoamUi(): void {
+  const btn = document.getElementById('btn-roam') as HTMLButtonElement | null
+  if (btn) {
+    btn.textContent = roamEnabled ? '漫游视角：开' : '漫游视角：关'
+    btn.classList.toggle('on', roamEnabled)
+    const keys = `${roamKeyLabel(roamKeys.forward)}${roamKeyLabel(roamKeys.left)}${roamKeyLabel(roamKeys.back)}${roamKeyLabel(roamKeys.right)}`
+    btn.title = roamEnabled
+      ? `漫游视角：${keys} 水平移动，${roamKeyLabel(roamKeys.up)} 上升，${roamKeyLabel(roamKeys.down)} 下降，左键拖拽转向；点击切回原摄像机视角`
+      : `摄像机漫游：${keys} 水平移动、${roamKeyLabel(roamKeys.up)} 上升、${roamKeyLabel(roamKeys.down)} 下降（可在「程序设置」重映射按键）；点击切换漫游视角`
+  }
+  const hint = document.getElementById('roam-hint')
+  if (hint) {
+    hint.hidden = !roamEnabled
+    hint.textContent = `漫游视角 · ${roamKeyLabel(roamKeys.forward)}${roamKeyLabel(roamKeys.left)}${roamKeyLabel(roamKeys.back)}${roamKeyLabel(roamKeys.right)} 水平移动 · ${roamKeyLabel(roamKeys.up)} 上升 · ${roamKeyLabel(roamKeys.down)} 下降 · 左键拖拽转向`
+  }
+  document.querySelectorAll<HTMLButtonElement>('[data-roam-action]').forEach((b) => {
+    const action = b.dataset.roamAction as RoamAction
+    if (!ROAM_ACTIONS.includes(action)) return
+    const capturing = roamBindingCapture === action
+    b.textContent = capturing ? '按下新按键…' : roamKeyLabel(roamKeys[action])
+    b.classList.toggle('capturing', capturing)
+  })
+}
+
+function setRoamEnabled(on: boolean): void {
+  if (on === roamEnabled) return
+  if (on) {
+    if (!camera || !controls) return
+    roamSaved.pos.copy(camera.position)
+    roamSaved.quat.copy(camera.quaternion)
+    roamSaved.target.copy(controls.target)
+    roamSaved.valid = true
+    const euler = new THREE.Euler().setFromQuaternion(camera.quaternion, 'YXZ')
+    roamYaw = euler.y
+    roamPitch = euler.x
+    roamPressed.clear()
+    // 关闭 OrbitControls：它每帧 update() 会把相机拉回绕 target 的球面轨道，与平移打架
+    controls.enabled = false
+    roamEnabled = true
+  } else {
+    roamEnabled = false
+    roamPressed.clear()
+    if (controls) controls.enabled = true
+    if (roamSaved.valid && camera && controls) {
+      camera.position.copy(roamSaved.pos)
+      camera.quaternion.copy(roamSaved.quat)
+      controls.target.copy(roamSaved.target)
+      controls.update()
+    }
+  }
+  refreshRoamUi()
+}
+
+const roamForward = new THREE.Vector3()
+const roamRight = new THREE.Vector3()
+const roamMove = new THREE.Vector3()
+
+/** 每帧按当前按键更新漫游相机：WASD 沿视线水平面平移，空格/Shift 沿世界竖直轴上下 */
+function updateRoamCamera(dt: number): void {
+  if (!roamEnabled || !camera) return
+  let f = 0
+  let r = 0
+  let u = 0
+  for (const code of roamPressed) {
+    const action = roamActionFor(code)
+    if (action === 'forward') f += 1
+    else if (action === 'back') f -= 1
+    else if (action === 'right') r += 1
+    else if (action === 'left') r -= 1
+    else if (action === 'up') u += 1
+    else if (action === 'down') u -= 1
+  }
+  if (!f && !r && !u) return
+  camera.getWorldDirection(roamForward)
+  roamForward.y = 0
+  if (roamForward.lengthSq() < 1e-6) roamForward.set(0, 0, -1)
+  else roamForward.normalize()
+  roamRight.crossVectors(roamForward, camera.up).normalize()
+  roamMove.set(0, 0, 0)
+    .addScaledVector(roamForward, f)
+    .addScaledVector(roamRight, r)
+    .addScaledVector(camera.up, u)
+  if (roamMove.lengthSq() > 1) roamMove.normalize()
+  camera.position.addScaledVector(roamMove, Math.max(0, Math.min(dt, 0.1)) * ROAM_SPEED)
+  camera.updateMatrixWorld()
+}
+
+function bindRoamControls(): void {
+  const typingTarget = (target: EventTarget | null): boolean => {
+    const el = target as HTMLElement | null
+    if (!el) return false
+    const tag = el.tagName
+    return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable
+  }
+  const modalOpen = (): boolean => ['settings-modal', 'browse-modal', 'cv-name-modal'].some((id) => {
+    const el = document.getElementById(id)
+    return !!el && !el.hidden
+  })
+  window.addEventListener('keydown', (e) => {
+    if (!roamEnabled || roamBindingCapture || modalOpen() || typingTarget(e.target)) return
+    if (e.ctrlKey || e.metaKey || e.altKey) return
+    if (!roamActionFor(e.code)) return
+    if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault()
+    roamPressed.add(e.code)
+  })
+  window.addEventListener('keyup', (e) => { roamPressed.delete(e.code) })
+  window.addEventListener('blur', () => roamPressed.clear())
+  document.addEventListener('visibilitychange', () => { if (document.hidden) roamPressed.clear() })
+  document.getElementById('btn-roam')?.addEventListener('click', () => setRoamEnabled(!roamEnabled))
+  refreshRoamUi()
+}
+
 function initScene(container: HTMLElement): void {
   ;(window as unknown as { __dbg?: unknown }).__dbg = true
   renderer = new THREE.WebGLRenderer({ antialias: true })
@@ -822,6 +1105,8 @@ function initScene(container: HTMLElement): void {
 
   controls = new OrbitControls(camera, renderer.domElement)
   controls.enableDamping = true
+  controls.update()
+  captureCameraHome()
 
   // ---- 拖拽模式：旋转模型 / 旋转相机 ----
   //
@@ -856,7 +1141,7 @@ function initScene(container: HTMLElement): void {
     let lastX = 0
     let lastY = 0
     dom.addEventListener('pointerdown', (e) => {
-      if (e.button !== 0 || !modelRoot || dragMode !== 'model') return
+      if (e.button !== 0 || !modelRoot || dragMode !== 'model' || roamEnabled) return
       dragging = true
       lastX = e.clientX
       lastY = e.clientY
@@ -877,6 +1162,37 @@ function initScene(container: HTMLElement): void {
     }
     dom.addEventListener('pointerup', endDrag)
     dom.addEventListener('pointercancel', endDrag)
+  }
+
+  // 漫游视角：左键拖拽原地转向（只改朝向，不移动；位置由键盘平移）。OrbitControls 此时已禁用。
+  {
+    const dom = renderer.domElement
+    let looking = false
+    let lastX = 0
+    let lastY = 0
+    dom.addEventListener('pointerdown', (e) => {
+      if (!roamEnabled || e.button !== 0) return
+      looking = true
+      lastX = e.clientX
+      lastY = e.clientY
+      try { dom.setPointerCapture(e.pointerId) } catch { /* ignore */ }
+    })
+    dom.addEventListener('pointermove', (e) => {
+      if (!looking || !roamEnabled) return
+      const dx = e.clientX - lastX
+      const dy = e.clientY - lastY
+      lastX = e.clientX
+      lastY = e.clientY
+      roamYaw -= dx * 0.0025
+      roamPitch = Math.max(-1.45, Math.min(1.45, roamPitch - dy * 0.0025))
+      camera.quaternion.setFromEuler(new THREE.Euler(roamPitch, roamYaw, 0, 'YXZ'))
+    })
+    const endLook = (e: PointerEvent): void => {
+      looking = false
+      try { dom.releasePointerCapture(e.pointerId) } catch { /* ignore */ }
+    }
+    dom.addEventListener('pointerup', endLook)
+    dom.addEventListener('pointercancel', endLook)
   }
 
   // 切换按钮 + Tab 键
@@ -1028,13 +1344,17 @@ function initScene(container: HTMLElement): void {
       if (seedBtn) seedBtn.textContent = `换种子 ${terrainSeed}`
       rebuildTerrain()
     })
-    // 地形颜色：已生成时实时改材质颜色（不需要重建几何）
+    // 地面颜色：平地与起伏地形统一生效（改色实时更新材质，不需要重建几何）
     const colorEl = document.getElementById('lv-terrain-color') as HTMLInputElement | null
-    colorEl?.addEventListener('input', () => {
+    const applyGroundColor = (): void => {
+      const c = new THREE.Color(groundColorHex())
+      ;(ground.material as THREE.MeshBasicMaterial).color.copy(c)
       if (terrainMesh) {
-        (terrainMesh.material as THREE.MeshStandardMaterial).color.set(colorEl.value)
+        (terrainMesh.material as THREE.MeshStandardMaterial).color.copy(c)
       }
-    })
+    }
+    colorEl?.addEventListener('input', applyGroundColor)
+    applyGroundColor()
   }
   // UI 整理：实时参数面板按分类折叠（脚部 IK / 地面·地形 / 物理 / 材质）
   reorganizeLivePanel()
@@ -1072,6 +1392,8 @@ function initScene(container: HTMLElement): void {
   }
   new ResizeObserver(resize).observe(container)
   resize()
+  bindRoamControls()
+  bindCameraControls()
   // 调试句柄
   ;(window as unknown as Record<string, unknown>).__studio = { scene, camera, controls, renderer }
 }
@@ -1092,6 +1414,8 @@ function boneBox(bones: THREE.Object3D[], out: THREE.Box3): THREE.Box3 {
 }
 
 function frameModel(clip?: THREE.AnimationClip | null): void {
+  // 重新取景会重设相机位置/目标：先退出漫游（不需要恢复旧机位，下面直接覆盖）
+  if (roamEnabled) setRoamEnabled(false)
   if (!modelRoot || !mixer) return
   const bones: THREE.Object3D[] = []
   modelRoot.traverse((o) => {
@@ -1155,6 +1479,7 @@ function frameModel(clip?: THREE.AnimationClip | null): void {
     .copy(center)
     .add(new THREE.Vector3(dist * 0.45, fs.y * 0.18, dist * 0.85).normalize().multiplyScalar(dist))
   controls.update()
+  captureCameraHome()
   console.log('[studio] cam=', JSON.stringify(camera.position.toArray().map((v) => +v.toFixed(2))),
     'target=', JSON.stringify(controls.target.toArray().map((v) => +v.toFixed(2))),
     'dist=', +dist.toFixed(1))
@@ -2416,6 +2741,61 @@ function bootstrap(): void {
   initScene(viewport)
   bindIkControls()
 
+  // ---------------- 全屏预览 ----------------
+  {
+    const btn = document.getElementById('btn-fullscreen') as HTMLButtonElement | null
+    const root = document.documentElement
+    let nativeFullscreen = false
+    const isBrowserFullscreen = (): boolean => document.fullscreenElement === root
+    const nativeApi = (): { toggle_fullscreen?: () => Promise<{ ok?: boolean; fullscreen?: boolean; error?: string }> } | undefined =>
+      (window as unknown as {
+        pywebview?: { api?: { toggle_fullscreen?: () => Promise<{ ok?: boolean; fullscreen?: boolean; error?: string }> } }
+      }).pywebview?.api
+    const syncFullscreenUi = (): void => {
+      if (!btn) return
+      const on = isBrowserFullscreen() || nativeFullscreen
+      btn.textContent = on ? '退出全屏' : '全屏预览'
+      btn.classList.toggle('on', on)
+      btn.title = on ? '退出全屏预览' : '切换全屏预览（Esc 退出全屏）'
+    }
+    btn?.addEventListener('click', () => {
+      void (async () => {
+        const api = nativeApi()
+        if (typeof api?.toggle_fullscreen === 'function') {
+          // 原生窗口（pywebview）：切换应用窗口全屏，比 WebView 内 Fullscreen API 更稳定
+          try {
+            const r = await api.toggle_fullscreen()
+            if (r?.error) {
+              setStatus(`全屏切换失败：${r.error}`)
+              return
+            }
+            nativeFullscreen = typeof r?.fullscreen === 'boolean' ? r.fullscreen : !nativeFullscreen
+            syncFullscreenUi()
+          } catch (e) {
+            setStatus(`全屏切换失败：${e instanceof Error ? e.message : String(e)}`)
+          }
+          return
+        }
+        if (isBrowserFullscreen()) {
+          const req = document.exitFullscreen?.()
+          if (req) void req.catch(() => { /* 已退出 */ })
+          return
+        }
+        if (typeof root.requestFullscreen !== 'function') {
+          setStatus('当前窗口不支持全屏')
+          return
+        }
+        try {
+          await root.requestFullscreen()
+        } catch {
+          setStatus('当前窗口不支持全屏')
+        }
+      })()
+    })
+    document.addEventListener('fullscreenchange', syncFullscreenUi)
+    syncFullscreenUi()
+  }
+
   renderer.setAnimationLoop(() => {
     const dt = clock.getDelta()
     hudPerf(dt)
@@ -2501,7 +2881,8 @@ function bootstrap(): void {
       const { duration } = currentAction.getClip()
       $('progress').textContent = `${currentAction.time.toFixed(1)}s / ${duration.toFixed(1)}s · 音效 ${motionAudio?.activeVoiceCount ?? 0}`
     }
-    controls.update()
+    updateRoamCamera(dt)
+    if (!roamEnabled) controls.update()
     try {
       renderer.render(scene, camera)
     } catch (err) {
@@ -2557,6 +2938,7 @@ function bootstrap(): void {
     }
     const cfg = await readStudioConfig()
     if (initialSelection !== modelSelection) return
+    loadRoamKeys(cfg?.[ROAM_CONFIG_FIELD])
     if (typeof cfg?.dir === 'string' && cfg.dir) libraryDir = cfg.dir
     if (typeof cfg?.model === 'string' && cfg.model) libraryModel = cfg.model
     if (!libraryDir) libraryDir = '测试用模型/em124/motions'
@@ -3851,7 +4233,7 @@ function bootstrap(): void {
     const q = (enemySearch?.value || '').trim().toLowerCase()
     const sp = enemySpecies?.value || ''
     const sel = new Set<string>()
-    enemyGrid.querySelectorAll('input[type=checkbox]:checked').forEach((el) => {
+    enemyGrid.querySelectorAll('input.enemy-pick:checked').forEach((el) => {
       sel.add((el as HTMLInputElement).value)
     })
     enemyGrid.innerHTML = ''
@@ -3870,7 +4252,9 @@ function bootstrap(): void {
         'display:flex;gap:6px;align-items:center;padding:4px 6px;border-radius:6px;' +
         'background:rgba(255,255,255,.03);cursor:pointer;font-size:12px'
       const cb = document.createElement('input')
-      cb.type = 'checkbox'
+      cb.type = 'radio'
+      cb.name = 'enemy-pick-mhws'
+      cb.className = 'enemy-pick'
       cb.value = rowId
       if (sel.has(cb.value)) cb.checked = true
       card.appendChild(cb)
@@ -3986,11 +4370,11 @@ function bootstrap(): void {
 
   document.getElementById('btn-enemy-extract')?.addEventListener('click', async () => {
     const picked: string[] = []
-    enemyGrid?.querySelectorAll('input[type=checkbox]:checked').forEach((el) => {
+    enemyGrid?.querySelectorAll('input.enemy-pick:checked').forEach((el) => {
       picked.push((el as HTMLInputElement).value)
     })
     if (!picked.length) {
-      if (enemyLog) enemyLog.textContent = '先勾选怪物'
+      if (enemyLog) enemyLog.textContent = '先选择一只怪物'
       return
     }
     const game = pathGame?.value.trim() || ''
@@ -4654,7 +5038,7 @@ function bootstrap(): void {
       const q = (cfg.enemySearch?.value || '').trim().toLowerCase()
       const speciesFilter = cfg.enemySpecies?.value || ''
       const sel = new Set<string>()
-      grid.querySelectorAll('input[type=checkbox]:checked').forEach((el) => {
+      grid.querySelectorAll('input.enemy-pick:checked').forEach((el) => {
         sel.add((el as HTMLInputElement).value)
       })
       grid.innerHTML = ''
@@ -4676,7 +5060,9 @@ function bootstrap(): void {
           'display:flex;gap:6px;align-items:center;padding:4px 6px;border-radius:6px;' +
           'background:rgba(255,255,255,.03);cursor:pointer;font-size:12px'
         const cb = document.createElement('input')
-        cb.type = 'checkbox'
+        cb.type = 'radio'
+        cb.name = `enemy-pick-${cfg.gen}`
+        cb.className = 'enemy-pick'
         cb.value = rowId
         if (sel.has(rowId)) cb.checked = true
         card.appendChild(cb)
@@ -4766,11 +5152,11 @@ function bootstrap(): void {
 
     async function extractPicked(): Promise<void> {
       const picked: string[] = []
-      cfg.enemyGrid?.querySelectorAll('input[type=checkbox]:checked').forEach((el) => {
+      cfg.enemyGrid?.querySelectorAll('input.enemy-pick:checked').forEach((el) => {
         picked.push((el as HTMLInputElement).value)
       })
       if (!picked.length) {
-        if (cfg.enemyLog) cfg.enemyLog.textContent = '先勾选怪物'
+        if (cfg.enemyLog) cfg.enemyLog.textContent = '先选择一只怪物'
         return
       }
       const game = cfg.game?.value.trim() || ''
@@ -5003,11 +5389,11 @@ function bootstrap(): void {
   const enemyAudioButton = document.getElementById('btn-enemy-audio') as HTMLButtonElement | null
   enemyAudioButton?.addEventListener('click', async () => {
     const picked: string[] = []
-    enemyGrid?.querySelectorAll('input[type=checkbox]:checked').forEach((el) => {
+    enemyGrid?.querySelectorAll('input.enemy-pick:checked').forEach((el) => {
       picked.push((el as HTMLInputElement).value)
     })
     if (!picked.length) {
-      if (enemyAudioInfo) enemyAudioInfo.textContent = '先勾选怪物'
+      if (enemyAudioInfo) enemyAudioInfo.textContent = '先选择一只怪物'
       return
     }
     const em = picked[0]
@@ -5602,6 +5988,7 @@ function bootstrap(): void {
 
   window.addEventListener('keydown', (e) => {
     if (e.target === rename) return
+    if (roamEnabled) return
     if (e.code === 'Space') {
       e.preventDefault()
       btnPlay.click()
@@ -5839,6 +6226,27 @@ function bootstrap(): void {
       controls.update()
       return { cam: camera.position.toArray(), target: controls.target.toArray() }
     }
+    // 摄像机漫游/相机调试：开关、临时改键、焦距、重置机位（自动化验证用）
+    w.__studioRoam = (opts?: {
+      enabled?: boolean; keys?: Partial<Record<RoamAction, string>>; step?: number
+      fov?: number; resetCam?: boolean; resetFov?: boolean
+    }) => {
+      if (opts?.keys) {
+        roamKeys = { ...roamKeys, ...opts.keys }
+        refreshRoamUi()
+      }
+      if (typeof opts?.enabled === 'boolean') setRoamEnabled(opts.enabled)
+      if (typeof opts?.step === 'number') updateRoamCamera(opts.step)
+      if (typeof opts?.fov === 'number') setCameraFov(opts.fov)
+      if (opts?.resetFov) resetCameraFov()
+      if (opts?.resetCam) resetCameraPosition()
+      return {
+        enabled: roamEnabled, keys: { ...roamKeys }, pressed: [...roamPressed],
+        cam: camera.position.toArray(), target: controls.target.toArray(),
+        quaternion: camera.quaternion.toArray(), fov: camera.fov,
+        home: { cam: camHome.pos.toArray(), target: camHome.target.toArray() },
+      }
+    }
     // 蒙皮后网格的最低世界 Y（抽样顶点算）—— 「脚底是否贴地」的权威判据。
     // 骨骼位置不等于皮肤表面：爪尖骨骼可以在地面上，而皮肤已经穿进地面。
     // footRadius > 0 时只统计「水平距离任一脚踝 < footRadius」的顶点，
@@ -5965,14 +6373,73 @@ function bootstrap(): void {
       if (settingsBuild) settingsBuild.textContent = '无法读取'
     }
   }
+  const roamKeyStatus = document.getElementById('roam-keys-status')
+  let roamKeyMsgTimer = 0
+  function showRoamKeyStatus(text: string): void {
+    if (!roamKeyStatus) return
+    roamKeyStatus.textContent = text
+    window.clearTimeout(roamKeyMsgTimer)
+    if (text) {
+      roamKeyMsgTimer = window.setTimeout(() => {
+        if (roamKeyStatus) roamKeyStatus.textContent = ''
+      }, 2600)
+    }
+  }
+  // 点击绑定项 → 按下新按键捕获；与已有绑定冲突时两者交换，保证每个动作独立
+  document.querySelectorAll<HTMLButtonElement>('[data-roam-action]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const action = btn.dataset.roamAction as RoamAction
+      if (!ROAM_ACTIONS.includes(action)) return
+      roamBindingCapture = action
+      refreshRoamUi()
+      showRoamKeyStatus('按下要绑定的按键，Esc 取消')
+    })
+  })
+  window.addEventListener('keydown', (e) => {
+    if (!roamBindingCapture) return
+    e.preventDefault()
+    e.stopPropagation()
+    if (e.code === 'Escape') {
+      roamBindingCapture = null
+      refreshRoamUi()
+      showRoamKeyStatus('已取消')
+      return
+    }
+    if (!e.code) return
+    const action = roamBindingCapture
+    const previous = roamKeys[action]
+    for (const other of ROAM_ACTIONS) {
+      if (other !== action && roamKeys[other] === e.code) roamKeys[other] = previous
+    }
+    roamKeys[action] = e.code
+    roamBindingCapture = null
+    refreshRoamUi()
+    showRoamKeyStatus(`已绑定：${ROAM_ACTION_LABELS[action]} → ${roamKeyLabel(e.code)}`)
+    void persistRoamKeys()
+  }, true)
+  document.getElementById('btn-roam-reset')?.addEventListener('click', () => {
+    roamKeys = { ...ROAM_DEFAULT_KEYS }
+    roamBindingCapture = null
+    refreshRoamUi()
+    showRoamKeyStatus('已恢复默认按键')
+    void persistRoamKeys()
+  })
+
   function closeSettings(): void {
+    if (roamBindingCapture) {
+      roamBindingCapture = null
+      refreshRoamUi()
+      showRoamKeyStatus('')
+    }
     if (settingsModal) settingsModal.hidden = true
   }
   document.getElementById('btn-settings')?.addEventListener('click', () => {
     if (!settingsModal) return
     settingsModal.hidden = false
+    refreshRoamUi()
     void refreshSettingsInfo()
   })
+  document.getElementById('btn-settings-close')?.addEventListener('click', closeSettings)
   document.getElementById('btn-settings-close')?.addEventListener('click', closeSettings)
   settingsModal?.addEventListener('click', (e) => {
     if (e.target === settingsModal) closeSettings()

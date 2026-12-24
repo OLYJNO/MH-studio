@@ -144,6 +144,7 @@
         gap: 6px;
         padding: 4px 0;
       }
+      .enemy-grid input.enemy-pick { accent-color: var(--accent); margin: 0; flex: 0 0 auto; }
 
       /* 模型转换面板 */
       #convert-panel {
@@ -362,6 +363,60 @@
       }
       #btn-grid-toggle:hover { background: rgba(48, 52, 70, 0.9); }
       #btn-grid-toggle.off { color: var(--fg-dim); }
+      /* 摄像机漫游视角开关：与右上角取景按钮同组，放在「网格」下方 */
+      #btn-roam {
+        position: absolute; right: 12px; top: 172px;
+        background: rgba(30, 32, 44, 0.85);
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        color: var(--fg);
+        padding: 5px 12px;
+        cursor: pointer;
+        z-index: 2;
+      }
+      #btn-roam:hover { background: rgba(48, 52, 70, 0.9); }
+      #btn-roam.on { border-color: var(--accent); color: var(--accent-2); }
+      /* 漫游中的操作提示：左下角，避免挡住左上 HUD 与右下实时参数 */
+      #roam-hint {
+        position: absolute; left: 12px; bottom: 12px;
+        padding: 4px 9px;
+        border-radius: 6px;
+        background: rgba(18, 20, 30, 0.82);
+        border: 1px solid var(--border);
+        color: #cfd8e8;
+        font-size: 11px;
+        pointer-events: none;
+        z-index: 4;
+        max-width: calc(100% - 280px);
+      }
+      #roam-hint[hidden] { display: none; }
+      /* 程序设置：漫游按键绑定 */
+      .roam-keys { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 12px; }
+      .roam-key-row { display: flex; align-items: center; gap: 8px; font-size: 12px; }
+      .roam-key-row > span { color: var(--fg-dim); width: 38px; flex: 0 0 auto; }
+      .roam-key-btn { flex: 1 1 auto; min-width: 0; padding: 4px 10px; text-align: center; }
+      .roam-key-btn.capturing { border-color: var(--accent); color: var(--accent-2); }
+      /* 相机控制：焦距滑杆 + 重置相机位置 / 重置焦距 */
+      #cam-controls {
+        position: absolute; right: 12px; top: 212px;
+        width: 190px;
+        display: flex; flex-direction: column; gap: 5px;
+        padding: 6px 8px;
+        background: rgba(30, 32, 44, 0.85);
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        z-index: 2;
+      }
+      #cam-controls .cam-row { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--fg-dim); }
+      #cam-controls .cam-row > span { flex: 0 0 auto; white-space: nowrap; }
+      #cam-controls .cam-row input[type="range"] { flex: 1 1 auto; min-width: 0; width: auto; margin: 0; }
+      #cam-controls .cam-row b { flex: 0 0 auto; width: 34px; text-align: right; color: var(--fg); font-weight: 500; }
+      #cam-controls .cam-btns { display: flex; gap: 6px; }
+      #cam-controls .cam-btns button {
+        flex: 1 1 0; padding: 3px 6px; font-size: 11px;
+        background: transparent; border: 1px solid var(--border); color: var(--fg);
+      }
+      #cam-controls .cam-btns button:hover { background: rgba(48, 52, 70, 0.9); }
       /* 实时参数浮层：右下角，避开左上的载入自证 HUD 和右上的「适应视图」 */
       #live {
         position: absolute; right: 12px; bottom: 12px; width: 232px;
@@ -632,6 +687,8 @@
     <header class="toolbar">
       <button id="btn-open-model" type="button" class="ghost" title="浏览并预览已有的 GLB">打开模型…</button>
       <select id="glb-pick" title="模型目录下的 glb，选中直接预览" style="flex:0 0 260px;width:260px"><option value="">模型列表…</option></select>
+      <span style="flex:1 1 auto"></span>
+      <button id="btn-fullscreen" type="button" class="ghost" title="切换全屏预览（Esc 退出全屏）">全屏预览</button>
     </header>
             <details class="cv-options" id="global-convert-options">
       <summary>转换选项（贴图长边上限对 MHW / MHR 生效，MHWS 保持原尺寸；其余仅 MHW）</summary>
@@ -1061,6 +1118,19 @@
           <button id="btn-rotate-mode" title="左键拖拽=旋转模型（物理需要）；点击或按 Tab 切到旋转相机">拖拽: 模型</button>
           <button id="btn-reset" type="button" title="把模型恢复到刚加载时的朝向和位置（快捷键 R）">复位模型</button>
           <button id="btn-grid-toggle" type="button" title="显示或隐藏地面网格线（打开实时参数里的地面/地形区可看到同步复选框）">网格：开</button>
+          <button id="btn-roam" type="button" title="摄像机漫游：WASD 水平移动、空格上升、Shift 下降（可在「程序设置」重映射按键）；点击切换漫游视角与原摄像机视角">漫游视角：关</button>
+          <div id="cam-controls">
+            <label class="cam-row" title="视角焦距（视场角 FOV）：数值越小视角越窄、看得越远；数值越大视角越广。默认 38°">
+              <span>焦距</span>
+              <input id="cam-fov" type="range" min="12" max="100" step="1" value="38" />
+              <b id="cam-fov-v">38°</b>
+            </label>
+            <div class="cam-btns">
+              <button id="btn-cam-reset" type="button" title="把摄像机位置与朝向恢复为初始取景（不影响模型）">重置相机位置</button>
+              <button id="btn-fov-reset" type="button" title="把视角焦距恢复为默认 38°">重置焦距</button>
+            </div>
+          </div>
+          <div id="roam-hint" hidden></div>
           <!-- 实时参数：改动直接作用在**已加载的模型**上（改材质属性），不再走
                转换 —— convert.py 光解析 mod3 就要 18 秒，重转做不到实时。
                初值取自模型里已有的值，也就是转换时从 .mrl3 读出来的游戏配置。 -->
@@ -1080,7 +1150,7 @@
 <label class="lv" title="地面平面的透明度（0 = 完全隐藏）。调低/调没便于观察脚是否穿地或悬空"><span>地面透明度</span><input id="lv-ground-alpha" type="range" min="0" max="100" step="1" value="50" /><b id="lv-ground-alpha-v">50%</b></label>
 <div class="row" style="margin-top:4px"><button id="btn-terrain" type="button" title="生成/移除程序化起伏地形（A5 射线测试）：脚按地形高度采样、斜坡上脚掌贴合坡面。再点一次恢复平地">生成起伏地形</button></div>
 <label class="lv" title="地形起伏幅度（米，0 = 平地）。生成的起伏幅度 = 该值（叠加三层噪声）"><span>地形幅度</span><input id="lv-terrain-amp" type="range" min="0" max="1.5" step="0.05" value="0.4" /><b id="lv-terrain-amp-v">0.40m</b></label>
-<label class="lv" title="地形颜色（生成/重建地形时生效，已生成时改色实时生效）"><span>地形颜色</span><input id="lv-terrain-color" type="color" value="#4a5568" /></label>
+<label class="lv" title="地面颜色：同时控制平地与起伏地形；改色实时生效，生成/重建地形时也使用该颜色"><span>地面颜色</span><input id="lv-terrain-color" type="color" value="#3c4356" /></label>
 <label class="lv lv-cb" title="显示/隐藏工坊的网格线（GridHelper，8×8 等距网）"><input id="lv-grid" type="checkbox" checked /><span>显示网格线</span></label>
 <label class="lv" title="地形噪声频率（越大起伏越碎、越小越平缓）"><span>地形频率</span><input id="lv-terrain-freq" type="range" min="0.1" max="1.5" step="0.05" value="0.5" /><b id="lv-terrain-freq-v">0.50</b></label>
 <label class="lv" title="地形平面尺寸（米，越大覆盖越广）"><span>地形尺寸</span><input id="lv-terrain-size" type="range" min="20" max="120" step="5" value="60" /><b id="lv-terrain-size-v">60m</b></label>
@@ -1193,12 +1263,27 @@
           <span class="bm-title">程序设置</span>
           <span class="hint">MH-studio</span>
         </div>
-        <div style="padding:14px;display:flex;flex-direction:column;gap:12px">
+        <div style="padding:14px;display:flex;flex-direction:column;gap:12px;max-height:74vh;overflow:auto">
           <div>
             <div class="hint" style="margin-bottom:3px">项目仓库</div>
             <a id="settings-repo" href="https://github.com/OLYJNO/MH-studio" target="_blank" rel="noopener noreferrer" style="color:var(--accent-2);word-break:break-all">https://github.com/OLYJNO/MH-studio</a>
           </div>
           <div>当前版本：<span id="settings-build" class="hint">读取中…</span></div>
+          <div>
+            <div class="hint" style="margin-bottom:4px">摄像机漫游按键（预览界面右侧「漫游视角」按钮开启；点击按键后按下新键，Esc 取消）</div>
+            <div id="roam-keys" class="roam-keys">
+              <div class="roam-key-row"><span>前进</span><button type="button" class="roam-key-btn" data-roam-action="forward">W</button></div>
+              <div class="roam-key-row"><span>后退</span><button type="button" class="roam-key-btn" data-roam-action="back">S</button></div>
+              <div class="roam-key-row"><span>左移</span><button type="button" class="roam-key-btn" data-roam-action="left">A</button></div>
+              <div class="roam-key-row"><span>右移</span><button type="button" class="roam-key-btn" data-roam-action="right">D</button></div>
+              <div class="roam-key-row"><span>上升</span><button type="button" class="roam-key-btn" data-roam-action="up">空格</button></div>
+              <div class="roam-key-row"><span>下降</span><button type="button" class="roam-key-btn" data-roam-action="down">左 Shift</button></div>
+            </div>
+            <div class="convert-row" style="gap:8px;margin-top:6px">
+              <button id="btn-roam-reset" type="button">恢复默认按键</button>
+              <span id="roam-keys-status" class="hint" role="status"></span>
+            </div>
+          </div>
           <div class="convert-row" style="gap:8px;flex-wrap:wrap">
             <button id="btn-check-update" type="button" class="primary">检查更新</button>
             <span id="update-status" class="hint" role="status">点击检查 GitHub 发布</span>

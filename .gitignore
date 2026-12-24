@@ -1,4 +1,4 @@
-# ---- 本地环境与构建产物 ----
+# ---- 依赖与构建产物 ----
 node_modules/
 dist/
 build/
@@ -10,9 +10,7 @@ __pycache__/
 .tmp/
 *.log
 
-# ---- 用户自己的模型、解包/输出与缓存（仓库不带模型贴图）----
-模型/
-测试用模型/
+# ---- 本地模型与导出文件 ----
 GLB/
 MH/
 *.glb
@@ -22,14 +20,12 @@ MH/
 *.fbx
 *.pmx
 
-# ---- 游戏归档与大型参考材料 ----
+# ---- 压缩包与游戏归档 ----
+*.zip
 *.pak
-_work/
-参考用/
 
-# ---- 第三方的二进制/源码不重复塞进仓库（必需的小工具除外）----
-tools/re_rise/bin/
-
-# 必需的运行组件（已在仓库中，上述规则不会忽略它们）：
-#   data/*.json、icons/**、list/**、tools/texconv/texconv.exe、
-#   tools/re_convert/Mod3-MHW-Importer-master/**、tools/re_convert/mhw_chunk.key
+# ---- 系统与编辑器缓存 ----
+Thumbs.db
+.DS_Store
+.idea/
+.vscode/
