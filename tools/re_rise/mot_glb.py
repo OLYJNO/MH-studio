@@ -407,6 +407,20 @@ def build(glb, out_path, jobs, options):
     rest = {b["name"]: b["rot"] for b in mot.bones}  # 局部 rest（motlist）
     bone_parent = {b["name"]: (mot.bones[b["parent"]]["name"] if b["parent"] >= 0 else None) for b in mot.bones}
     rest_pos = {b["name"]: b["pos"][:3] for b in mot.bones}
+    # 分节长身躯海龙种（0046 海龙 / 0151 沙海龙等）：骨架不是 Hip→Spine 连续链，
+    # 而是 root 直接挂 Spine0..3，另有两个分支 root_2→Hip、root_1→Chest。
+    # 这类 rig 的 mot 位置轨道是「收缩后的绝对位置」；按普通骨架直接写入会
+    # 让头尾向中间挤（0046 样本头尾缩短约 16%，Hip 从 2.07m 落到 0.03m）。
+    # 参考正常的 0082（Hip→Spine 链）：位置应以 GLB 绑定骨架为基准，只叠加
+    # 每段动画相对自己首帧的位移增量。旋转仍走默认的 mot 绝对局部旋转。
+    flat_spine_rig = (
+        "root_1" in rest and "root_2" in rest
+        and bone_parent.get("Spine0") == "root"
+        and bone_parent.get("Spine1") == "root"
+        and bone_parent.get("Hip") == "root_2"
+    )
+    if flat_spine_rig:
+        print("   [skeleton] 分节长身躯 rig：位置用 GLB rest + (mot 首帧位移增量)，保留绝对旋转")
     if len(bin_data) % 4:
         bin_data += b"\x00" * (4 - len(bin_data) % 4)
     views = g.setdefault("bufferViews", [])
@@ -585,7 +599,8 @@ def build(glb, out_path, jobs, options):
                 #   连续播放越走越远，甚至跑出屏幕。
                 # 先试过「只减线性漂移」，结果 04_114 的变化率反而从 55% 涨到 177%
                 # （它的起止位移比总跨度还大，减完把中间推到更远），所以改成锁死。
-                if (strip_root_motion or options.lock_hip_y or options.hip_y_relative) and bone_name == "Hip" and len(frames) >= 2:
+                if ((strip_root_motion and not flat_spine_rig)
+                        or options.lock_hip_y or options.hip_y_relative) and bone_name == "Hip" and len(frames) >= 2:
                     # 全局基准：用**第一个 clip** 的 Hip 水平位置，所有 clip 共用。
                     #
                     # 各 clip 锁到自己的首帧会让水平位置各不相同：
@@ -637,6 +652,14 @@ def build(glb, out_path, jobs, options):
                     #     glb_translation = glb_rest + (mot_anim - mot_rest)
                     # root 例外：它的通道是世界坐标（前面已相对化），rest 是 (0,0,1.5)，
                     # 再叠 1.5 米水平位移会破坏「从原点起步」的约定。
+                    if flat_spine_rig and bone_name != "root":
+                        g_rp = glb_rest_pos.get(bone_name)
+                        if g_rp is not None and frames:
+                            p0 = frames[0][1]
+                            frames = [(t, (g_rp[0] + p[0] - p0[0],
+                                           g_rp[1] + p[1] - p0[1],
+                                           g_rp[2] + p[2] - p0[2]))
+                                      for (t, p) in frames]
                     if options.bone_rest_fix and bone_name != "root":
                         g_rp = glb_rest_pos.get(bone_name)
                         m_rp = _rest_pos.get(bone_name)

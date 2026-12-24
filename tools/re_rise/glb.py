@@ -146,7 +146,12 @@ def _build_material_textures(mdf_path: str, tex_root: str, tex_size: int = 0, jp
         # - AlphaTestEnable（bit1）→ MASK（冰晶遮罩）
         # - 名字带 alpha（Alpha_TS / damage_alpha）→ BLEND
         # - 其余（body/damage/eye）→ OPAQUE，即使有 AlphaMap 也不合并
-        if mat.flags & 0b10:
+        # Fur 是软边毛丝：MASK(cutoff=.5) 会把 alpha 梯度硬切成大片纸片。
+        # 用 BLEND 才能保留 ALPmap 的毛丝透明度（MHR 的 Fur 由 FVM 壳层驱动，
+        # 静态 glTF 至少应保留正确的透明毛丝外观）。
+        if "fur" in nl:
+            alpha_mode = "BLEND"
+        elif mat.flags & 0b10:
             alpha_mode = "MASK"
         elif "alpha" in nl:
             alpha_mode = "BLEND"
@@ -154,10 +159,13 @@ def _build_material_textures(mdf_path: str, tex_root: str, tex_size: int = 0, jp
             alpha_mode = None
         info = {"baseColor": None, "alpha": False, "alphaTest": alpha_mode == "MASK",
                 "alphaMode": alpha_mode, "normal": None, "rough": None}
+        # MHR 的 Fur 材质用小写 *map 槽名（ALBDmap / ALPmap / NRMR_NRRTmap），
+        # 普通材质用 PascalCase；只认前者会让 fur 材质三种贴图全空、渲染成白毛。
         alb = (slots.get("BaseDielectricMap") or slots.get("AlbedoMap")
-               or slots.get("panoramamap"))
-        alp = slots.get("AlphaMap")
-        nrrt = slots.get("NRMR_NRRTMap") or slots.get("NormalRoughnessTranslucentMap")
+               or slots.get("ALBDmap") or slots.get("panoramamap"))
+        alp = slots.get("AlphaMap") or slots.get("ALPmap")
+        nrrt = (slots.get("NRMR_NRRTMap") or slots.get("NRMR_NRRTmap")
+                or slots.get("NormalRoughnessTranslucentMap"))
 
         if alb:
             tex_path = _find_tex(tex_root, alb)

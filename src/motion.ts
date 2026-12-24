@@ -1310,9 +1310,11 @@ function adoptModel(gltf: GLTF, label: string): void {
           sm.blending = THREE.AdditiveBlending
           sm.depthWrite = false
           sm.needsUpdate = true
-        } else if (/_ADD$/i.test(smName) || /^taralp_/i.test(smName)) {
+        } else if ((/_ADD$/i.test(smName) && !/fur/i.test(smName)) || /^taralp_/i.test(smName)) {
           // 焦油/污渍「特效覆盖层」（tar_*_ADD / taralp_*）：游戏里走 ADD 加色混合，
           // glTF 不支持该混合模式（只有 OPAQUE/MASK/BLEND），导出后成了不透明片。
+          // ⚠️ Wilds 的毛片材质名以 _ADD 结尾（goa_Fur*_Mat__P_chara_ADD）但不是加色层：
+          // 它们是带贴图/alphaMask 的普通毛片，误设 AdditiveBlending 会把整只毛发变白。
           // 渲染层改成 AdditiveBlending，去掉「白模/反光块」感。
           sm.blending = THREE.AdditiveBlending
           sm.depthWrite = false
