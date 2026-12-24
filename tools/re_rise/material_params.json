@@ -1,0 +1,429 @@
+{
+ "ch90_082_0000_Body_1001": {
+  "UseAOSecondaryUV": 0.0,
+  "Emissive_Intensity": 1.0,
+  "UseSecondaryUV_ColorLayer_MaskMap": 0.0,
+  "Use_R": 1.0,
+  "Use_G": 1.0,
+  "Use_B": 1.0,
+  "Use_A": 1.0,
+  "RoughnessParam": 1.0,
+  "MetalParam": 0.0
+ },
+ "ch90_082_0000_Body_1002": {
+  "UseAOSecondaryUV": 0.0,
+  "Emissive_Intensity": 1.0,
+  "UseSecondaryUV_ColorLayer_MaskMap": 0.0,
+  "Use_R": 1.0,
+  "Use_G": 1.0,
+  "Use_B": 1.0,
+  "Use_A": 1.0,
+  "RoughnessParam": 1.0,
+  "MetalParam": 0.0
+ },
+ "ch90_082_0000_Body_1003": {
+  "UseAOSecondaryUV": 0.0,
+  "Emissive_Intensity": 1.0,
+  "UseSecondaryUV_ColorLayer_MaskMap": 0.0,
+  "Use_R": 1.0,
+  "Use_G": 1.0,
+  "Use_B": 1.0,
+  "Use_A": 1.0,
+  "RoughnessParam": 1.0,
+  "MetalParam": 0.0
+ },
+ "ch90_082_0000_Body_1004": {
+  "UseAOSecondaryUV": 0.0,
+  "Emissive_Intensity": 1.0,
+  "UseSecondaryUV_ColorLayer_MaskMap": 0.0,
+  "Use_R": 1.0,
+  "Use_G": 1.0,
+  "Use_B": 1.0,
+  "Use_A": 1.0,
+  "RoughnessParam": 1.0,
+  "MetalParam": 0.0
+ },
+ "ch90_082_0000_Body_ALP_1002": {
+  "UseAOSecondaryUV": 0.0,
+  "Emissive_Intensity": 1.0,
+  "UseSecondaryUV_ColorLayer_MaskMap": 0.0,
+  "Use_R": 1.0,
+  "Use_G": 1.0,
+  "Use_B": 1.0,
+  "Use_A": 1.0,
+  "RoughnessParam": 1.0,
+  "MetalParam": 0.0
+ },
+ "ch90_082_0000_Body_ALP_1003": {
+  "UseAOSecondaryUV": 0.0,
+  "Emissive_Intensity": 1.0,
+  "UseSecondaryUV_ColorLayer_MaskMap": 0.0,
+  "Use_R": 1.0,
+  "Use_G": 1.0,
+  "Use_B": 1.0,
+  "Use_A": 1.0,
+  "RoughnessParam": 1.0,
+  "MetalParam": 0.0
+ },
+ "ch90_082_0000_Body_shellfur_1002": {
+  "UseAOSecondaryUV": 0.0,
+  "Emissive_Intensity": 1.0,
+  "RoughnessParam": 1.0,
+  "MetalParam": 1.0
+ },
+ "ch90_082_0000_Body_shellfur_1003": {
+  "UseAOSecondaryUV": 0.0,
+  "Emissive_Intensity": 1.0,
+  "RoughnessParam": 1.0,
+  "MetalParam": 1.0
+ },
+ "ch90_082_0000_eye": {
+  "UseAOSecondaryUV": 0.0,
+  "Emissive_Intensity": 0.8,
+  "RoughnessParam": 1.0
+ },
+ "ch90_082_0000_eye_cornea": {
+  "UseAOSecondaryUV": 0.0,
+  "RoughnessParam": 0.25
+ },
+ "ch90_082_0000_eyeline": {
+  "UseAOSecondaryUV": 0.0,
+  "Emissive_Intensity": 1.0,
+  "RoughnessParam": 0.31
+ },
+ "ch90_082_0000_Fin_1001": {
+  "UseAOSecondaryUV": 0.0,
+  "Emissive_Intensity": 1.0,
+  "UseSecondaryUV_ColorLayer_MaskMap": 0.0,
+  "Use_R": 1.0,
+  "Use_G": 1.0,
+  "Use_B": 1.0,
+  "Use_A": 1.0,
+  "RoughnessParam": 1.0,
+  "MetalParam": 1.0
+ },
+ "ch90_082_0000_Fur_1001": {
+  "UseAOSecondaryUV": 0.0,
+  "Emissive_Intensity": 1.0,
+  "UseSecondaryUV_ColorLayer_MaskMap": 0.0,
+  "Use_R": 1.0,
+  "Use_G": 1.0,
+  "Use_B": 1.0,
+  "Use_A": 1.0,
+  "UseHairOverMap": 1.0,
+  "RoughnessParam": 1.0,
+  "MetalParam": 1.0
+ },
+ "ch90_082_0000_PB_1001": {
+  "UseAOSecondaryUV": 0.0,
+  "Emissive_Intensity": 0.0,
+  "UseSecondaryUV_ColorLayer_MaskMap": 0.0,
+  "Use_R": 1.0,
+  "Use_G": 1.0,
+  "Use_B": 1.0,
+  "Use_A": 1.0,
+  "RoughnessParam": 1.0,
+  "MetalParam": 1.0
+ },
+ "ch90_082_0000_PB_shellfur_1001": {
+  "UseAOSecondaryUV": 0.0,
+  "Emissive_Intensity": 1.0,
+  "RoughnessParam": 1.0,
+  "MetalParam": 1.0
+ },
+ "Ch90_Eye": {
+  "UseAOSecondaryUV": 0.0,
+  "Emissive_Intensity": 1.0,
+  "RoughnessParam": 1.0,
+  "MetalParam": 0.26
+ },
+ "eye_lens": {
+  "UseAOSecondaryUV": 0.0,
+  "RoughnessParam": 0.23,
+  "MetalParam": 0.0
+ },
+ "Mat_Body_001_1001": {
+  "UseAOSecondaryUV": 0.0,
+  "Emissive_Intensity": 1.0,
+  "UseSecondaryUV_ColorLayer_MaskMap": 0.0,
+  "Use_R": 1.0,
+  "Use_G": 1.0,
+  "Use_B": 1.0,
+  "Use_A": 1.0,
+  "RoughnessParam": 1.0,
+  "MetalParam": 1.0
+ },
+ "Mat_Body_001_1002": {
+  "UseAOSecondaryUV": 0.0,
+  "Emissive_Intensity": 1.0,
+  "UseSecondaryUV_ColorLayer_MaskMap": 0.0,
+  "Use_R": 1.0,
+  "Use_G": 1.0,
+  "Use_B": 1.0,
+  "Use_A": 1.0,
+  "RoughnessParam": 1.0,
+  "MetalParam": 1.0
+ },
+ "Mat_Body_001_1003": {
+  "UseAOSecondaryUV": 0.0,
+  "Emissive_Intensity": 1.0,
+  "UseSecondaryUV_ColorLayer_MaskMap": 0.0,
+  "Use_R": 1.0,
+  "Use_G": 1.0,
+  "Use_B": 1.0,
+  "Use_A": 1.0,
+  "RoughnessParam": 1.0,
+  "MetalParam": 1.0
+ },
+ "Mat_Body_001_1004": {
+  "UseAOSecondaryUV": 0.0,
+  "Emissive_Intensity": 1.0,
+  "UseSecondaryUV_ColorLayer_MaskMap": 0.0,
+  "Use_R": 1.0,
+  "Use_G": 1.0,
+  "Use_B": 1.0,
+  "Use_A": 1.0,
+  "RoughnessParam": 1.0,
+  "MetalParam": 1.0
+ },
+ "Mat_Body_Alpha_1002": {
+  "UseAOSecondaryUV": 0.0,
+  "Emissive_Intensity": 1.0,
+  "UseSecondaryUV_ColorLayer_MaskMap": 0.0,
+  "Use_R": 1.0,
+  "Use_G": 1.0,
+  "Use_B": 1.0,
+  "Use_A": 1.0,
+  "RoughnessParam": 1.0,
+  "MetalParam": 1.0
+ },
+ "Mat_Body_Alpha_1003": {
+  "UseAOSecondaryUV": 0.0,
+  "Emissive_Intensity": 1.0,
+  "UseSecondaryUV_ColorLayer_MaskMap": 0.0,
+  "Use_R": 1.0,
+  "Use_G": 1.0,
+  "Use_B": 1.0,
+  "Use_A": 1.0,
+  "RoughnessParam": 1.0,
+  "MetalParam": 1.0
+ },
+ "Mat_damage": {
+  "UseAOSecondaryUV": 0.0,
+  "Emissive_Intensity": 1.0,
+  "UseSecondaryUV_ColorLayer_MaskMap": 0.0,
+  "Use_R": 1.0,
+  "Use_G": 1.0,
+  "Use_B": 1.0,
+  "Use_A": 1.0,
+  "RoughnessParam": 1.0,
+  "MetalParam": 1.0
+ },
+ "Mat_eyecover": {
+  "UseAOSecondaryUV": 0.0,
+  "Emissive_Intensity": 1.0,
+  "RoughnessParam": 0.0,
+  "MetalParam": 0.0
+ },
+ "Mat_Fur": {
+  "UseAOSecondaryUV": 0.0,
+  "Emissive_Intensity": 1.0,
+  "UseSecondaryUV_ColorLayer_MaskMap": 0.0,
+  "RoughnessParam": 1.0,
+  "MetalParam": 1.0
+ },
+ "Mat_Thorn": {
+  "UseAOSecondaryUV": 0.0,
+  "Emissive_Intensity": 1.0,
+  "UseSecondaryUV_ColorLayer_MaskMap": 0.0,
+  "Use_R": 1.0,
+  "Use_G": 1.0,
+  "Use_B": 1.0,
+  "Use_A": 1.0,
+  "RoughnessParam": 1.0,
+  "MetalParam": 1.0
+ },
+ "Mat_wet": {
+  "UseAOSecondaryUV": 0.0,
+  "Emissive_Intensity": 1.0,
+  "RoughnessParam": 0.26,
+  "MetalParam": 0.0
+ },
+ "ch90_005_0000_body_1001": {
+  "UseAOSecondaryUV": 0.0,
+  "Emissive_Intensity": 1.0,
+  "UseSecondaryUV_ColorLayer_MaskMap": 0.0,
+  "Use_R": 1.0,
+  "Use_G": 1.0,
+  "Use_B": 1.0,
+  "Use_A": 0.0,
+  "RoughnessParam": 1.0,
+  "MetalParam": 1.0
+ },
+ "ch90_005_0000_body_1002": {
+  "UseAOSecondaryUV": 0.0,
+  "Emissive_Intensity": 1.0,
+  "UseSecondaryUV_ColorLayer_MaskMap": 0.0,
+  "Use_R": 1.0,
+  "Use_G": 1.0,
+  "Use_B": 1.0,
+  "Use_A": 0.0,
+  "RoughnessParam": 1.0,
+  "MetalParam": 1.0
+ },
+ "ch90_005_0000_body_1003": {
+  "UseAOSecondaryUV": 0.0,
+  "Emissive_Intensity": 1.0,
+  "UseSecondaryUV_ColorLayer_MaskMap": 0.0,
+  "Use_R": 1.0,
+  "Use_G": 1.0,
+  "Use_B": 1.0,
+  "Use_A": 0.0,
+  "RoughnessParam": 1.0,
+  "MetalParam": 1.0
+ },
+ "ch90_005_0000_body_1004": {
+  "UseAOSecondaryUV": 0.0,
+  "Emissive_Intensity": 1.0,
+  "UseSecondaryUV_ColorLayer_MaskMap": 0.0,
+  "Use_R": 1.0,
+  "Use_G": 1.0,
+  "Use_B": 1.0,
+  "Use_A": 0.0,
+  "RoughnessParam": 1.0,
+  "MetalParam": 1.0
+ },
+ "ch90_005_0000_eye": {
+  "UseAOSecondaryUV": 0.0,
+  "Emissive_Intensity": 1.0,
+  "RoughnessParam": 1.0,
+  "MetalParam": 1.0
+ },
+ "ch90_005_0000_eye_lens": {
+  "UseAOSecondaryUV": 0.0,
+  "RoughnessParam": 0.05,
+  "MetalParam": 0.0
+ },
+ "ch90_005_0000_eye_line": {
+  "UseAOSecondaryUV": 0.0,
+  "Emissive_Intensity": 1.0,
+  "RoughnessParam": 0.0,
+  "MetalParam": 0.0
+ },
+ "ch90_005_0000_PB": {
+  "UseAOSecondaryUV": 0.0,
+  "Emissive_Intensity": 1.0,
+  "UseSecondaryUV_ColorLayer_MaskMap": 0.0,
+  "Use_R": 1.0,
+  "Use_G": 1.0,
+  "Use_B": 1.0,
+  "Use_A": 1.0,
+  "RoughnessParam": 1.0,
+  "MetalParam": 1.0
+ },
+ "ch90_008_0000_alpha_1001": {
+  "UseAOSecondaryUV": 0.0,
+  "Emissive_Intensity": 1.0,
+  "UseSecondaryUV_ColorLayer_MaskMap": 0.0,
+  "Use_R": 1.0,
+  "Use_G": 1.0,
+  "Use_B": 1.0,
+  "Use_A": 1.0,
+  "RoughnessParam": 1.0,
+  "MetalParam": 1.0
+ },
+ "ch90_008_0000_alpha_1002": {
+  "UseAOSecondaryUV": 0.0,
+  "Emissive_Intensity": 1.0,
+  "UseSecondaryUV_ColorLayer_MaskMap": 0.0,
+  "Use_R": 1.0,
+  "Use_G": 1.0,
+  "Use_B": 1.0,
+  "Use_A": 1.0,
+  "RoughnessParam": 1.0,
+  "MetalParam": 1.0
+ },
+ "ch90_008_0000_body_1001": {
+  "UseAOSecondaryUV": 0.0,
+  "Emissive_Intensity": 1.0,
+  "UseSecondaryUV_ColorLayer_MaskMap": 0.0,
+  "Use_R": 1.0,
+  "Use_G": 1.0,
+  "Use_B": 1.0,
+  "Use_A": 1.0,
+  "RoughnessParam": 1.0,
+  "MetalParam": 1.0
+ },
+ "ch90_008_0000_body_1002": {
+  "UseAOSecondaryUV": 0.0,
+  "Emissive_Intensity": 1.0,
+  "UseSecondaryUV_ColorLayer_MaskMap": 0.0,
+  "Use_R": 1.0,
+  "Use_G": 1.0,
+  "Use_B": 1.0,
+  "Use_A": 1.0,
+  "RoughnessParam": 1.0,
+  "MetalParam": 1.0
+ },
+ "ch90_008_0000_body_1003": {
+  "UseAOSecondaryUV": 0.0,
+  "Emissive_Intensity": 1.0,
+  "UseSecondaryUV_ColorLayer_MaskMap": 0.0,
+  "Use_R": 1.0,
+  "Use_G": 1.0,
+  "Use_B": 1.0,
+  "Use_A": 1.0,
+  "RoughnessParam": 1.0,
+  "MetalParam": 1.0
+ },
+ "ch90_008_0000_body_1004": {
+  "UseAOSecondaryUV": 0.0,
+  "Emissive_Intensity": 1.0,
+  "UseSecondaryUV_ColorLayer_MaskMap": 0.0,
+  "Use_R": 1.0,
+  "Use_G": 1.0,
+  "Use_B": 1.0,
+  "Use_A": 1.0,
+  "RoughnessParam": 1.0,
+  "MetalParam": 1.0
+ },
+ "ch90_008_0000_eye": {
+  "UseAOSecondaryUV": 0.0,
+  "Emissive_Intensity": 1.0,
+  "RoughnessParam": 1.0,
+  "MetalParam": 1.0
+ },
+ "ch90_008_0000_eyecover": {
+  "UseAOSecondaryUV": 0.0,
+  "RoughnessParam": 0.16,
+  "MetalParam": 0.0
+ },
+ "ch90_008_0000_membrane": {
+  "UseAOSecondaryUV": 0.0,
+  "Emissive_Intensity": 1.0,
+  "UseSecondaryUV_ColorLayer_MaskMap": 0.0,
+  "Use_R": 1.0,
+  "Use_G": 1.0,
+  "Use_B": 1.0,
+  "Use_A": 1.0,
+  "RoughnessParam": 1.0,
+  "MetalParam": 1.0
+ },
+ "ch90_008_0000_PB": {
+  "UseAOSecondaryUV": 0.0,
+  "Emissive_Intensity": 1.0,
+  "UseSecondaryUV_ColorLayer_MaskMap": 0.0,
+  "Use_R": 1.0,
+  "Use_G": 1.0,
+  "Use_B": 1.0,
+  "Use_A": 1.0,
+  "RoughnessParam": 1.0,
+  "MetalParam": 1.0
+ },
+ "ch90_008_0000_tears": {
+  "UseAOSecondaryUV": 0.0,
+  "Emissive_Intensity": 1.0,
+  "RoughnessParam": 0.22,
+  "MetalParam": 0.0
+ }
+}

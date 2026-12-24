@@ -1,0 +1,1496 @@
+{
+  "source": "怪物和环境生物 1.040.xlsx",
+  "count": 149,
+  "enemies": [
+    {
+      "index": 1,
+      "enemyId": "EM0001_00_0",
+      "em": "em0001",
+      "species": "飞龙种",
+      "name": "雌火龙",
+      "jpName": "",
+      "iconColor": "I_NONE",
+      "icon": "模型/icons/em0001.png"
+    },
+    {
+      "index": 2,
+      "enemyId": "EM0002_00_0",
+      "em": "em0002",
+      "species": "飞龙种",
+      "name": "火龙",
+      "jpName": "",
+      "iconColor": "I_NONE",
+      "icon": "模型/icons/em0002.png"
+    },
+    {
+      "index": 3,
+      "enemyId": "EM0002_50_0",
+      "em": "em0002",
+      "species": "造龙种",
+      "name": "护火龙",
+      "jpName": "",
+      "iconColor": "I_NONE",
+      "icon": "模型/icons/em0002.png"
+    },
+    {
+      "index": 4,
+      "enemyId": "EM0005_00_0",
+      "em": "em0005",
+      "species": "飞龙种",
+      "name": "铠龙",
+      "jpName": "",
+      "iconColor": "I_NONE",
+      "icon": "模型/icons/em0005.png"
+    },
+    {
+      "index": 5,
+      "enemyId": "EM0008_00_0",
+      "em": "em0008",
+      "species": "鸟龙种",
+      "name": "怪鸟",
+      "jpName": "",
+      "iconColor": "I_NONE",
+      "icon": "模型/icons/em0008.png"
+    },
+    {
+      "index": 6,
+      "enemyId": "EM0009_00_0",
+      "em": "em0009",
+      "species": "鸟龙种",
+      "name": "毒怪鸟",
+      "jpName": "",
+      "iconColor": "I_NONE",
+      "icon": "模型/icons/em0009.png"
+    },
+    {
+      "index": 7,
+      "enemyId": "EM0021_00_0",
+      "em": "em0021",
+      "species": "牙兽种",
+      "name": "桃毛兽王",
+      "jpName": "",
+      "iconColor": "I_NONE",
+      "icon": "模型/icons/em0021.png"
+    },
+    {
+      "index": 8,
+      "enemyId": "EM0022_00_0",
+      "em": "em0022",
+      "species": "牙兽种",
+      "name": "雪狮子王",
+      "jpName": "",
+      "iconColor": "I_NONE",
+      "icon": "模型/icons/em0022.png"
+    },
+    {
+      "index": 9,
+      "enemyId": "EM0046_00_0",
+      "em": "em0046",
+      "species": "海龙种",
+      "name": "海龙",
+      "jpName": "",
+      "iconColor": "I_NONE",
+      "icon": "模型/icons/em0046.png"
+    },
+    {
+      "index": 10,
+      "enemyId": "EM0070_00_0",
+      "em": "em0070",
+      "species": "钳角种",
+      "name": "影蜘蛛",
+      "jpName": "",
+      "iconColor": "I_NONE",
+      "icon": "模型/icons/em0070.png"
+    },
+    {
+      "index": 11,
+      "enemyId": "EM0071_00_0",
+      "em": "em0071",
+      "species": "亚龙种",
+      "name": "黑蚀龙",
+      "jpName": "",
+      "iconColor": "I_NONE",
+      "icon": "模型/icons/em0071.png"
+    },
+    {
+      "index": 12,
+      "enemyId": "EM0077_00_0",
+      "em": "em0077",
+      "species": "飞龙种",
+      "name": "千刃龙",
+      "jpName": "",
+      "iconColor": "I_NONE",
+      "icon": "模型/icons/em0077.png"
+    },
+    {
+      "index": 13,
+      "enemyId": "EM0078_00_0",
+      "em": "em0078",
+      "species": "古龙种",
+      "name": "巨戟龙",
+      "jpName": "",
+      "iconColor": "I_NONE",
+      "icon": "模型/icons/em0078.png"
+    },
+    {
+      "index": 14,
+      "enemyId": "EM0082_00_0",
+      "em": "em0082",
+      "species": "海龙种",
+      "name": "泡狐龙",
+      "jpName": "",
+      "iconColor": "I_NONE",
+      "icon": "模型/icons/em0082.png"
+    },
+    {
+      "index": 15,
+      "enemyId": "EM0100_51_0",
+      "em": "em0100",
+      "species": "造龙种",
+      "name": "护雷颚龙",
+      "jpName": "",
+      "iconColor": "I_NONE",
+      "icon": "模型/icons/em0100.png"
+    },
+    {
+      "index": 16,
+      "enemyId": "EM0113_51_0",
+      "em": "em0113",
+      "species": "造龙种",
+      "name": "护凶爪龙",
+      "jpName": "",
+      "iconColor": "I_NONE",
+      "icon": "模型/icons/em0113.png"
+    },
+    {
+      "index": 17,
+      "enemyId": "EM0150_00_0",
+      "em": "em0150",
+      "species": "牙兽种",
+      "name": "辟兽",
+      "jpName": "",
+      "iconColor": "I_NONE",
+      "icon": "模型/icons/em0150.png"
+    },
+    {
+      "index": 18,
+      "enemyId": "EM0150_50_0",
+      "em": "em0150",
+      "species": "造龙种",
+      "name": "护辟兽",
+      "jpName": "",
+      "iconColor": "I_NONE",
+      "icon": "模型/icons/em0150.png"
+    },
+    {
+      "index": 19,
+      "enemyId": "EM0151_00_0",
+      "em": "em0151",
+      "species": "海龙种",
+      "name": "沙海龙",
+      "jpName": "",
+      "iconColor": "I_NONE",
+      "icon": "模型/icons/em0151.png"
+    },
+    {
+      "index": 20,
+      "enemyId": "EM0152_00_0",
+      "em": "em0152",
+      "species": "两栖种",
+      "name": "缠蛙",
+      "jpName": "",
+      "iconColor": "I_NONE",
+      "icon": "模型/icons/em0152.png"
+    },
+    {
+      "index": 21,
+      "enemyId": "EM0153_00_0",
+      "em": "em0153",
+      "species": "兽龙种",
+      "name": "炎尾龙",
+      "jpName": "",
+      "iconColor": "I_NONE",
+      "icon": "模型/icons/em0153.png"
+    },
+    {
+      "index": 22,
+      "enemyId": "EM0154_00_0",
+      "em": "em0154",
+      "species": "钳角种",
+      "name": "刺花蜘蛛",
+      "jpName": "",
+      "iconColor": "I_NONE",
+      "icon": "模型/icons/em0154.png"
+    },
+    {
+      "index": 23,
+      "enemyId": "EM0155_00_0",
+      "em": "em0155",
+      "species": "兽龙种",
+      "name": "沼喷龙",
+      "jpName": "",
+      "iconColor": "I_NONE",
+      "icon": "模型/icons/em0155.png"
+    },
+    {
+      "index": 24,
+      "enemyId": "EM0156_00_0",
+      "em": "em0156",
+      "species": "飞龙种",
+      "name": "煌雷龙",
+      "jpName": "",
+      "iconColor": "I_NONE",
+      "icon": "模型/icons/em0156.png"
+    },
+    {
+      "index": 25,
+      "enemyId": "EM0157_00_0",
+      "em": "em0157",
+      "species": "海龙种",
+      "name": "波衣龙",
+      "jpName": "",
+      "iconColor": "I_NONE",
+      "icon": "模型/icons/em0157.png"
+    },
+    {
+      "index": 26,
+      "enemyId": "EM0158_00_0",
+      "em": "em0158",
+      "species": "头足种",
+      "name": "狱焰蛸",
+      "jpName": "",
+      "iconColor": "I_NONE",
+      "icon": "模型/icons/em0158.png"
+    },
+    {
+      "index": 27,
+      "enemyId": "EM0159_00_0",
+      "em": "em0159",
+      "species": "牙兽种",
+      "name": "赫猿兽",
+      "jpName": "",
+      "iconColor": "I_NONE",
+      "icon": "模型/icons/em0159.png"
+    },
+    {
+      "index": 28,
+      "enemyId": "EM0160_00_0",
+      "em": "em0160",
+      "species": "飞龙种",
+      "name": "锁刃龙",
+      "jpName": "",
+      "iconColor": "I_NONE",
+      "icon": "模型/icons/em0160.png"
+    },
+    {
+      "index": 29,
+      "enemyId": "EM0160_50_0",
+      "em": "em0160",
+      "species": "造龙种",
+      "name": "护锁刃龙",
+      "jpName": "",
+      "iconColor": "I_NONE",
+      "icon": "模型/icons/em0160.png"
+    },
+    {
+      "index": 30,
+      "enemyId": "EM0161_00_0",
+      "em": "em0161",
+      "species": "海龙种",
+      "name": "风铗龙",
+      "jpName": "",
+      "iconColor": "I_NONE",
+      "icon": "模型/icons/em0161.png"
+    },
+    {
+      "index": 31,
+      "enemyId": "EM0162_00_0",
+      "em": "em0162",
+      "species": "海龙种",
+      "name": "冻峰龙",
+      "jpName": "",
+      "iconColor": "I_NONE",
+      "icon": "模型/icons/em0162.png"
+    },
+    {
+      "index": 32,
+      "enemyId": "EM0163_00_0",
+      "em": "em0163",
+      "species": "头足种",
+      "name": "暗器蛸",
+      "jpName": "",
+      "iconColor": "I_NONE",
+      "icon": "模型/icons/em0163.png"
+    },
+    {
+      "index": 33,
+      "enemyId": "EM0164_50_0",
+      "em": "em0164",
+      "species": "造龙种",
+      "name": "白炽龙",
+      "jpName": "",
+      "iconColor": "I_NONE",
+      "icon": "模型/icons/em0164.png"
+    },
+    {
+      "index": 34,
+      "enemyId": "EM0165_00_0",
+      "em": "em0165",
+      "species": "INVARID",
+      "name": "猫式训练用拳击木桶靶",
+      "jpName": "",
+      "iconColor": "I_NONE",
+      "icon": ""
+    },
+    {
+      "index": 35,
+      "enemyId": "EM0166_00_0",
+      "em": "em0166",
+      "species": "????",
+      "name": "游星欧米茄",
+      "jpName": "",
+      "iconColor": "I_NONE",
+      "icon": "模型/icons/em0166.png"
+    },
+    {
+      "index": 36,
+      "enemyId": "EM1006_00_0",
+      "em": "em1006",
+      "species": "甲虫种",
+      "name": "巨蜂",
+      "jpName": "",
+      "iconColor": "I_NONE",
+      "icon": "模型/icons/em1006.png"
+    },
+    {
+      "index": 37,
+      "enemyId": "EM1022_00_0",
+      "em": "em1022",
+      "species": "牙兽种",
+      "name": "桃毛兽",
+      "jpName": "",
+      "iconColor": "I_NONE",
+      "icon": "模型/icons/em1022.png"
+    },
+    {
+      "index": 38,
+      "enemyId": "EM1023_00_0",
+      "em": "em1023",
+      "species": "牙兽种",
+      "name": "雪狮子",
+      "jpName": "",
+      "iconColor": "I_NONE",
+      "icon": "模型/icons/em1023.png"
+    },
+    {
+      "index": 39,
+      "enemyId": "EM1150_00_0",
+      "em": "em1150",
+      "species": "草食种",
+      "name": "雷甲龙♂",
+      "jpName": "",
+      "iconColor": "I_NONE",
+      "icon": "模型/icons/em1150.png"
+    },
+    {
+      "index": 40,
+      "enemyId": "EM1150_00_1",
+      "em": "em1150",
+      "species": "草食种",
+      "name": "雷甲龙♀",
+      "jpName": "",
+      "iconColor": "I_NONE",
+      "icon": ""
+    },
+    {
+      "index": 41,
+      "enemyId": "EM1151_00_0",
+      "em": "em1151",
+      "species": "草食种",
+      "name": "盾突龙",
+      "jpName": "",
+      "iconColor": "I_NONE",
+      "icon": "模型/icons/em1151.png"
+    },
+    {
+      "index": 42,
+      "enemyId": "EM1151_00_1",
+      "em": "em1151",
+      "species": "草食种",
+      "name": "盾突龙（家畜种）",
+      "jpName": "",
+      "iconColor": "I_NONE",
+      "icon": ""
+    },
+    {
+      "index": 43,
+      "enemyId": "EM1152_00_0",
+      "em": "em1152",
+      "species": "甲虫种",
+      "name": "血盗虫",
+      "jpName": "",
+      "iconColor": "I_NONE",
+      "icon": "模型/icons/em1152.png"
+    },
+    {
+      "index": 44,
+      "enemyId": "EM1153_00_0",
+      "em": "em1153",
+      "species": "鸟龙种",
+      "name": "钳速龙",
+      "jpName": "",
+      "iconColor": "I_NONE",
+      "icon": "模型/icons/em1153.png"
+    },
+    {
+      "index": 45,
+      "enemyId": "EM1154_00_0",
+      "em": "em1154",
+      "species": "翼龙种",
+      "name": "爆翼龙",
+      "jpName": "",
+      "iconColor": "I_NONE",
+      "icon": "模型/icons/em1154.png"
+    },
+    {
+      "index": 46,
+      "enemyId": "EM1155_00_0",
+      "em": "em1155",
+      "species": "海龙种",
+      "name": "棘吻龙",
+      "jpName": "",
+      "iconColor": "I_NONE",
+      "icon": "模型/icons/em1155.png"
+    },
+    {
+      "index": 47,
+      "enemyId": "EM1156_00_0",
+      "em": "em1156",
+      "species": "海龙种",
+      "name": "锯带龙",
+      "jpName": "",
+      "iconColor": "I_NONE",
+      "icon": "模型/icons/em1156.png"
+    },
+    {
+      "index": 48,
+      "enemyId": "EM1157_00_0",
+      "em": "em1157",
+      "species": "翼龙种",
+      "name": "刺枪翼龙",
+      "jpName": "",
+      "iconColor": "I_NONE",
+      "icon": "模型/icons/em1157.png"
+    },
+    {
+      "index": 49,
+      "enemyId": "EM1158_00_0",
+      "em": "em1158",
+      "species": "鸟龙种",
+      "name": "盔速龙",
+      "jpName": "",
+      "iconColor": "I_NONE",
+      "icon": "模型/icons/em1158.png"
+    },
+    {
+      "index": 50,
+      "enemyId": "EM1159_00_0",
+      "em": "em1159",
+      "species": "甲虫种",
+      "name": "血眠虫",
+      "jpName": "",
+      "iconColor": "I_NONE",
+      "icon": "模型/icons/em1159.png"
+    },
+    {
+      "index": 51,
+      "enemyId": "EM1160_00_0",
+      "em": "em1160",
+      "species": "两栖种",
+      "name": "胶鲵",
+      "jpName": "",
+      "iconColor": "I_NONE",
+      "icon": "模型/icons/em1160.png"
+    },
+    {
+      "index": 52,
+      "enemyId": "EM1161_00_0",
+      "em": "em1161",
+      "species": "草食种",
+      "name": "电角兽",
+      "jpName": "",
+      "iconColor": "I_NONE",
+      "icon": "模型/icons/em1161.png"
+    },
+    {
+      "index": 53,
+      "enemyId": "EM1162_00_0",
+      "em": "em1162",
+      "species": "鸟龙种",
+      "name": "箭羽龙",
+      "jpName": "",
+      "iconColor": "I_NONE",
+      "icon": "模型/icons/em1162.png"
+    },
+    {
+      "index": 54,
+      "enemyId": "EM1163_00_0",
+      "em": "em1163",
+      "species": "钳角种",
+      "name": "稚影蜘蛛",
+      "jpName": "",
+      "iconColor": "I_NONE",
+      "icon": "模型/icons/em1163.png"
+    },
+    {
+      "index": 55,
+      "enemyId": "EM1164_50_0",
+      "em": "em1164",
+      "species": "造龙种",
+      "name": "护鹭鹰龙",
+      "jpName": "",
+      "iconColor": "I_NONE",
+      "icon": "模型/icons/em1164.png"
+    },
+    {
+      "index": 56,
+      "enemyId": "EM1165_00_0",
+      "em": "em1165",
+      "species": "????",
+      "name": "微型欧米茄",
+      "jpName": "",
+      "iconColor": "I_NONE",
+      "icon": "模型/icons/em1165.png"
+    },
+    {
+      "index": 57,
+      "enemyId": "EM5001_00_0",
+      "em": "em5001",
+      "species": "INVARID",
+      "name": "麻痹瓦斯蛙",
+      "jpName": "",
+      "iconColor": "I_LEMON",
+      "icon": "模型/icons/em5001.png"
+    },
+    {
+      "index": 58,
+      "enemyId": "EM5001_10_0",
+      "em": "em5001",
+      "species": "INVARID",
+      "name": "爆炸瓦斯蛙",
+      "jpName": "",
+      "iconColor": "I_RED",
+      "icon": "模型/icons/em5001.png"
+    },
+    {
+      "index": 59,
+      "enemyId": "EM5001_20_0",
+      "em": "em5001",
+      "species": "INVARID",
+      "name": "睡眠瓦斯蛙",
+      "jpName": "",
+      "iconColor": "I_BLUE",
+      "icon": "模型/icons/em5001.png"
+    },
+    {
+      "index": 60,
+      "enemyId": "EM5002_00_0",
+      "em": "em5002",
+      "species": "INVARID",
+      "name": "回复蜜虫",
+      "jpName": "",
+      "iconColor": "I_SGREEN",
+      "icon": "模型/icons/em5002.png"
+    },
+    {
+      "index": 61,
+      "enemyId": "EM5002_01_0",
+      "em": "em5002",
+      "species": "INVARID",
+      "name": "大回复蜜虫",
+      "jpName": "",
+      "iconColor": "I_GREEN",
+      "icon": "模型/icons/em5002.png"
+    },
+    {
+      "index": 62,
+      "enemyId": "EM5002_10_0",
+      "em": "em5002",
+      "species": "INVARID",
+      "name": "净化蜜虫",
+      "jpName": "",
+      "iconColor": "I_SKY",
+      "icon": "模型/icons/em5002.png"
+    },
+    {
+      "index": 63,
+      "enemyId": "EM5003_00_0",
+      "em": "em5003",
+      "species": "INVARID",
+      "name": "闪光翅虫",
+      "jpName": "",
+      "iconColor": "I_YELLOW",
+      "icon": "模型/icons/em5003.png"
+    },
+    {
+      "index": 64,
+      "enemyId": "EM5004_00_0",
+      "em": "em5004",
+      "species": "INVARID",
+      "name": "粪金龟",
+      "jpName": "",
+      "iconColor": "I_BROWN",
+      "icon": "模型/icons/em5004.png"
+    },
+    {
+      "index": 65,
+      "enemyId": "EM5004_10_0",
+      "em": "em5004",
+      "species": "INVARID",
+      "name": "爆弹甲虫",
+      "jpName": "",
+      "iconColor": "I_RED",
+      "icon": "模型/icons/em5004.png"
+    },
+    {
+      "index": 66,
+      "enemyId": "EM5004_20_0",
+      "em": "em5004",
+      "species": "INVARID",
+      "name": "雪球虫",
+      "jpName": "",
+      "iconColor": "I_BLUE",
+      "icon": "模型/icons/em5004.png"
+    },
+    {
+      "index": 67,
+      "enemyId": "EM5005_00_0",
+      "em": "em5005",
+      "species": "INVARID",
+      "name": "回复蓑衣虫",
+      "jpName": "",
+      "iconColor": "I_GREEN",
+      "icon": "模型/icons/em5005.png"
+    },
+    {
+      "index": 68,
+      "enemyId": "EM5005_10_0",
+      "em": "em5005",
+      "species": "INVARID",
+      "name": "冰冷蓑衣虫",
+      "jpName": "",
+      "iconColor": "I_SKY",
+      "icon": "模型/icons/em5005.png"
+    },
+    {
+      "index": 69,
+      "enemyId": "EM5005_20_0",
+      "em": "em5005",
+      "species": "INVARID",
+      "name": "温暖蓑衣虫",
+      "jpName": "",
+      "iconColor": "I_ORANGE",
+      "icon": "模型/icons/em5005.png"
+    },
+    {
+      "index": 70,
+      "enemyId": "EM5006_00_0",
+      "em": "em5006",
+      "species": "INVARID",
+      "name": "耐力雷虫",
+      "jpName": "",
+      "iconColor": "I_IVORY",
+      "icon": "模型/icons/em5006.png"
+    },
+    {
+      "index": 71,
+      "enemyId": "EM5007_00_0",
+      "em": "em5007",
+      "species": "INVARID",
+      "name": "照暗蜂",
+      "jpName": "",
+      "iconColor": "I_IVORY",
+      "icon": "模型/icons/em5007.png"
+    },
+    {
+      "index": 72,
+      "enemyId": "EM5008_00_0",
+      "em": "em5008",
+      "species": "INVARID",
+      "name": "大雷光虫",
+      "jpName": "",
+      "iconColor": "I_YELLOW",
+      "icon": "模型/icons/em5008.png"
+    },
+    {
+      "index": 73,
+      "enemyId": "EM5009_00_0",
+      "em": "em5009",
+      "species": "INVARID",
+      "name": "楔虫",
+      "jpName": "",
+      "iconColor": "I_BLUE",
+      "icon": "模型/icons/em5009.png"
+    },
+    {
+      "index": 74,
+      "enemyId": "EM5010_00_0",
+      "em": "em5010",
+      "species": "INVARID",
+      "name": "仙人刺",
+      "jpName": "",
+      "iconColor": "I_MOS",
+      "icon": "模型/icons/em5010.png"
+    },
+    {
+      "index": 75,
+      "enemyId": "EM5011_00_0",
+      "em": "em5011",
+      "species": "INVARID",
+      "name": "魔界花幼苗",
+      "jpName": "",
+      "iconColor": "I_SGREEN",
+      "icon": "模型/icons/em5011.png"
+    },
+    {
+      "index": 76,
+      "enemyId": "EM5100_00_0",
+      "em": "em5100",
+      "species": "INVARID",
+      "name": "雷光虫",
+      "jpName": "",
+      "iconColor": "I_LEMON",
+      "icon": "模型/icons/em5100.png"
+    },
+    {
+      "index": 77,
+      "enemyId": "EM5101_00_0",
+      "em": "em5101",
+      "species": "INVARID",
+      "name": "光虫",
+      "jpName": "",
+      "iconColor": "I_YELLOW",
+      "icon": "模型/icons/em5101.png"
+    },
+    {
+      "index": 78,
+      "enemyId": "EM5101_10_0",
+      "em": "em5101",
+      "species": "INVARID",
+      "name": "不死虫",
+      "jpName": "",
+      "iconColor": "I_WHITE",
+      "icon": "模型/icons/em5101.png"
+    },
+    {
+      "index": 79,
+      "enemyId": "EM5101_20_0",
+      "em": "em5101",
+      "species": "INVARID",
+      "name": "苦虫",
+      "jpName": "",
+      "iconColor": "I_BLUE",
+      "icon": "模型/icons/em5101.png"
+    },
+    {
+      "index": 80,
+      "enemyId": "EM5102_00_0",
+      "em": "em5102",
+      "species": "INVARID",
+      "name": "搬叶蚁",
+      "jpName": "",
+      "iconColor": "I_EMERALD",
+      "icon": "模型/icons/em5102.png"
+    },
+    {
+      "index": 81,
+      "enemyId": "EM5200_00_0",
+      "em": "em5200",
+      "species": "INVARID",
+      "name": "风切龙",
+      "jpName": "",
+      "iconColor": "I_WHITE",
+      "icon": "模型/icons/em5200.png"
+    },
+    {
+      "index": 82,
+      "enemyId": "EM5200_09_0",
+      "em": "em5200",
+      "species": "INVARID",
+      "name": "黑风切龙",
+      "jpName": "",
+      "iconColor": "I_WHITE",
+      "icon": "模型/icons/em5200.png"
+    },
+    {
+      "index": 83,
+      "enemyId": "EM5201_00_0",
+      "em": "em5201",
+      "species": "INVARID",
+      "name": "沙地龙椋鸟",
+      "jpName": "",
+      "iconColor": "I_WHITE",
+      "icon": "模型/icons/em5201.png"
+    },
+    {
+      "index": 84,
+      "enemyId": "EM5202_00_0",
+      "em": "em5202",
+      "species": "INVARID",
+      "name": "陆萤虾",
+      "jpName": "",
+      "iconColor": "I_WHITE",
+      "icon": "模型/icons/em5202.png"
+    },
+    {
+      "index": 85,
+      "enemyId": "EM5202_10_0",
+      "em": "em5202",
+      "species": "INVARID",
+      "name": "淡红萤虾",
+      "jpName": "",
+      "iconColor": "I_WHITE",
+      "icon": "模型/icons/em5202.png"
+    },
+    {
+      "index": 86,
+      "enemyId": "EM5203_00_0",
+      "em": "em5203",
+      "species": "INVARID",
+      "name": "泡歌鸮",
+      "jpName": "",
+      "iconColor": "I_WHITE",
+      "icon": "模型/icons/em5203.png"
+    },
+    {
+      "index": 87,
+      "enemyId": "EM5203_09_0",
+      "em": "em5203",
+      "species": "INVARID",
+      "name": "美声歌鸮",
+      "jpName": "",
+      "iconColor": "I_WHITE",
+      "icon": "模型/icons/em5203.png"
+    },
+    {
+      "index": 88,
+      "enemyId": "EM5204_00_0",
+      "em": "em5204",
+      "species": "INVARID",
+      "name": "蓄领蜥",
+      "jpName": "",
+      "iconColor": "I_WHITE",
+      "icon": "模型/icons/em5204.png"
+    },
+    {
+      "index": 89,
+      "enemyId": "EM5204_10_0",
+      "em": "em5204",
+      "species": "INVARID",
+      "name": "火焰领蜥",
+      "jpName": "",
+      "iconColor": "I_WHITE",
+      "icon": "模型/icons/em5204.png"
+    },
+    {
+      "index": 90,
+      "enemyId": "EM5204_19_0",
+      "em": "em5204",
+      "species": "INVARID",
+      "name": "燐炎领蜥",
+      "jpName": "",
+      "iconColor": "I_WHITE",
+      "icon": "模型/icons/em5204.png"
+    },
+    {
+      "index": 91,
+      "enemyId": "EM5205_00_0",
+      "em": "em5205",
+      "species": "INVARID",
+      "name": "清腐虫",
+      "jpName": "",
+      "iconColor": "I_WHITE",
+      "icon": "模型/icons/em5205.png"
+    },
+    {
+      "index": 92,
+      "enemyId": "EM5206_00_0",
+      "em": "em5206",
+      "species": "INVARID",
+      "name": "足迹蜥蜴",
+      "jpName": "",
+      "iconColor": "I_WHITE",
+      "icon": "模型/icons/em5206.png"
+    },
+    {
+      "index": 93,
+      "enemyId": "EM5207_00_0",
+      "em": "em5207",
+      "species": "INVARID",
+      "name": "皇帝蚱蜢",
+      "jpName": "",
+      "iconColor": "I_WHITE",
+      "icon": "模型/icons/em5207.png"
+    },
+    {
+      "index": 94,
+      "enemyId": "EM5207_10_0",
+      "em": "em5207",
+      "species": "INVARID",
+      "name": "暴君蚱蜢",
+      "jpName": "",
+      "iconColor": "I_WHITE",
+      "icon": "模型/icons/em5207.png"
+    },
+    {
+      "index": 95,
+      "enemyId": "EM5208_00_0",
+      "em": "em5208",
+      "species": "INVARID",
+      "name": "大独角仙",
+      "jpName": "",
+      "iconColor": "I_ORANGE",
+      "icon": "模型/icons/em5208.png"
+    },
+    {
+      "index": 96,
+      "enemyId": "EM5208_10_0",
+      "em": "em5208",
+      "species": "INVARID",
+      "name": "金色独角仙",
+      "jpName": "",
+      "iconColor": "I_LEMON",
+      "icon": "模型/icons/em5208.png"
+    },
+    {
+      "index": 97,
+      "enemyId": "EM5208_20_0",
+      "em": "em5208",
+      "species": "INVARID",
+      "name": "虹色大独角仙",
+      "jpName": "",
+      "iconColor": "I_SKY",
+      "icon": "模型/icons/em5208.png"
+    },
+    {
+      "index": 98,
+      "enemyId": "EM5209_00_0",
+      "em": "em5209",
+      "species": "INVARID",
+      "name": "四叶蜉蝣",
+      "jpName": "",
+      "iconColor": "I_EMERALD",
+      "icon": "模型/icons/em5209.png"
+    },
+    {
+      "index": 99,
+      "enemyId": "EM5210_00_0",
+      "em": "em5210",
+      "species": "INVARID",
+      "name": "千羽蝶",
+      "jpName": "",
+      "iconColor": "I_VERMILION",
+      "icon": "模型/icons/em5210.png"
+    },
+    {
+      "index": 100,
+      "enemyId": "EM5210_10_0",
+      "em": "em5210",
+      "species": "INVARID",
+      "name": "千羽蝶",
+      "jpName": "",
+      "iconColor": "I_VERMILION",
+      "icon": "模型/icons/em5210.png"
+    },
+    {
+      "index": 101,
+      "enemyId": "EM5211_00_0",
+      "em": "em5211",
+      "species": "INVARID",
+      "name": "宝石金龟子",
+      "jpName": "",
+      "iconColor": "I_VERMILION",
+      "icon": "模型/icons/em5211.png"
+    },
+    {
+      "index": 102,
+      "enemyId": "EM5211_09_0",
+      "em": "em5211",
+      "species": "INVARID",
+      "name": "瑰宝金龟子",
+      "jpName": "",
+      "iconColor": "I_VERMILION",
+      "icon": "模型/icons/em5211.png"
+    },
+    {
+      "index": 103,
+      "enemyId": "EM5212_00_0",
+      "em": "em5212",
+      "species": "INVARID",
+      "name": "霞雾蜘蛛",
+      "jpName": "",
+      "iconColor": "I_MOS",
+      "icon": "模型/icons/em5212.png"
+    },
+    {
+      "index": 104,
+      "enemyId": "EM5213_00_0",
+      "em": "em5213",
+      "species": "INVARID",
+      "name": "预兆蜻蜓",
+      "jpName": "",
+      "iconColor": "I_MOS",
+      "icon": "模型/icons/em5213.png"
+    },
+    {
+      "index": 105,
+      "enemyId": "EM5214_00_0",
+      "em": "em5214",
+      "species": "INVARID",
+      "name": "花妖猩",
+      "jpName": "",
+      "iconColor": "I_MOS",
+      "icon": "模型/icons/em5214.png"
+    },
+    {
+      "index": 106,
+      "enemyId": "EM5214_10_0",
+      "em": "em5214",
+      "species": "INVARID",
+      "name": "凝目鼠",
+      "jpName": "",
+      "iconColor": "I_MOS",
+      "icon": "模型/icons/em5214.png"
+    },
+    {
+      "index": 107,
+      "enemyId": "EM5215_00_0",
+      "em": "em5215",
+      "species": "INVARID",
+      "name": "绯水攀鲈",
+      "jpName": "",
+      "iconColor": "I_MOS",
+      "icon": "模型/icons/em5215.png"
+    },
+    {
+      "index": 108,
+      "enemyId": "EM5215_10_0",
+      "em": "em5215",
+      "species": "INVARID",
+      "name": "闪灯鱼",
+      "jpName": "",
+      "iconColor": "I_MOS",
+      "icon": "模型/icons/em5215.png"
+    },
+    {
+      "index": 109,
+      "enemyId": "EM5216_00_0",
+      "em": "em5216",
+      "species": "INVARID",
+      "name": "森盏蟹",
+      "jpName": "",
+      "iconColor": "I_MOS",
+      "icon": "模型/icons/em5216.png"
+    },
+    {
+      "index": 110,
+      "enemyId": "EM5216_10_0",
+      "em": "em5216",
+      "species": "INVARID",
+      "name": "沼盏蟹",
+      "jpName": "",
+      "iconColor": "I_MOS",
+      "icon": "模型/icons/em5216.png"
+    },
+    {
+      "index": 111,
+      "enemyId": "EM5216_09_0",
+      "em": "em5216",
+      "species": "INVARID",
+      "name": "古盏蟹",
+      "jpName": "",
+      "iconColor": "I_MOS",
+      "icon": "模型/icons/em5216.png"
+    },
+    {
+      "index": 112,
+      "enemyId": "EM5217_00_0",
+      "em": "em5217",
+      "species": "INVARID",
+      "name": "隐遁壁虎",
+      "jpName": "",
+      "iconColor": "I_MOS",
+      "icon": "模型/icons/em5217.png"
+    },
+    {
+      "index": 113,
+      "enemyId": "EM5217_10_0",
+      "em": "em5217",
+      "species": "INVARID",
+      "name": "黑暗壁虎",
+      "jpName": "",
+      "iconColor": "I_MOS",
+      "icon": "模型/icons/em5217.png"
+    },
+    {
+      "index": 114,
+      "enemyId": "EM5218_00_0",
+      "em": "em5218",
+      "species": "INVARID",
+      "name": "端丽翼鸟",
+      "jpName": "",
+      "iconColor": "I_MOS",
+      "icon": "模型/icons/em5218.png"
+    },
+    {
+      "index": 115,
+      "enemyId": "EM5218_09_0",
+      "em": "em5218",
+      "species": "INVARID",
+      "name": "绚烂翼鸟",
+      "jpName": "",
+      "iconColor": "I_MOS",
+      "icon": "模型/icons/em5218.png"
+    },
+    {
+      "index": 116,
+      "enemyId": "EM5219_00_0",
+      "em": "em5219",
+      "species": "INVARID",
+      "name": "沙野流星",
+      "jpName": "",
+      "iconColor": "I_MOS",
+      "icon": "模型/icons/em5219.png"
+    },
+    {
+      "index": 117,
+      "enemyId": "EM5220_00_0",
+      "em": "em5220",
+      "species": "INVARID",
+      "name": "鳞片蝙蝠",
+      "jpName": "",
+      "iconColor": "I_MOS",
+      "icon": "模型/icons/em5220.png"
+    },
+    {
+      "index": 118,
+      "enemyId": "EM5221_00_0",
+      "em": "em5221",
+      "species": "INVARID",
+      "name": "望花水母",
+      "jpName": "",
+      "iconColor": "I_MOS",
+      "icon": "模型/icons/em5221.png"
+    },
+    {
+      "index": 119,
+      "enemyId": "EM5221_09_0",
+      "em": "em5221",
+      "species": "INVARID",
+      "name": "大望花水母",
+      "jpName": "",
+      "iconColor": "I_MOS",
+      "icon": "模型/icons/em5221.png"
+    },
+    {
+      "index": 120,
+      "enemyId": "EM5222_00_0",
+      "em": "em5222",
+      "species": "INVARID",
+      "name": "稚狱蛸",
+      "jpName": "",
+      "iconColor": "I_MOS",
+      "icon": ""
+    },
+    {
+      "index": 121,
+      "enemyId": "EM5222_10_0",
+      "em": "em5222",
+      "species": "INVARID",
+      "name": "虚幼",
+      "jpName": "",
+      "iconColor": "I_MOS",
+      "icon": "模型/icons/em5222.png"
+    },
+    {
+      "index": 122,
+      "enemyId": "EM5223_00_0",
+      "em": "em5223",
+      "species": "INVARID",
+      "name": "空涡虫",
+      "jpName": "",
+      "iconColor": "I_MOS",
+      "icon": "模型/icons/em5223.png"
+    },
+    {
+      "index": 123,
+      "enemyId": "EM5224_00_0",
+      "em": "em5224",
+      "species": "INVARID",
+      "name": "虚无动",
+      "jpName": "",
+      "iconColor": "I_MOS",
+      "icon": "模型/icons/em5224.png"
+    },
+    {
+      "index": 124,
+      "enemyId": "EM5224_09_0",
+      "em": "em5224",
+      "species": "INVARID",
+      "name": "大虚无动",
+      "jpName": "",
+      "iconColor": "I_MOS",
+      "icon": "模型/icons/em5224.png"
+    },
+    {
+      "index": 125,
+      "enemyId": "EM5225_00_0",
+      "em": "em5225",
+      "species": "INVARID",
+      "name": "花瓣虫",
+      "jpName": "",
+      "iconColor": "I_MOS",
+      "icon": "模型/icons/em5225.png"
+    },
+    {
+      "index": 126,
+      "enemyId": "EM5226_00_0",
+      "em": "em5226",
+      "species": "INVARID",
+      "name": "柔毛秧鸡",
+      "jpName": "",
+      "iconColor": "I_MOS",
+      "icon": "模型/icons/em5226.png"
+    },
+    {
+      "index": 127,
+      "enemyId": "EM5300_00_0",
+      "em": "em5300",
+      "species": "INVARID",
+      "name": "星屑鱼",
+      "jpName": "",
+      "iconColor": "I_SKY",
+      "icon": "模型/icons/em5300.png"
+    },
+    {
+      "index": 128,
+      "enemyId": "EM5300_10_0",
+      "em": "em5300",
+      "species": "INVARID",
+      "name": "星屑鱼",
+      "jpName": "",
+      "iconColor": "I_SKY",
+      "icon": "模型/icons/em5300.png"
+    },
+    {
+      "index": 129,
+      "enemyId": "EM5301_00_0",
+      "em": "em5301",
+      "species": "INVARID",
+      "name": "橄榄弓鳍鱼",
+      "jpName": "",
+      "iconColor": "I_EMERALD",
+      "icon": "模型/icons/em5301.png"
+    },
+    {
+      "index": 130,
+      "enemyId": "EM5302_00_0",
+      "em": "em5302",
+      "species": "INVARID",
+      "name": "坚硬竹荚鱼",
+      "jpName": "",
+      "iconColor": "I_YELLOW",
+      "icon": "模型/icons/em5302.png"
+    },
+    {
+      "index": 131,
+      "enemyId": "EM5303_00_0",
+      "em": "em5303",
+      "species": "INVARID",
+      "name": "刺身鱼",
+      "jpName": "",
+      "iconColor": "I_ORANGE",
+      "icon": "模型/icons/em5303.png"
+    },
+    {
+      "index": 132,
+      "enemyId": "EM5304_00_0",
+      "em": "em5304",
+      "species": "INVARID",
+      "name": "贪吃金枪鱼",
+      "jpName": "",
+      "iconColor": "I_ULTRAMARINE",
+      "icon": "模型/icons/em5304.png"
+    },
+    {
+      "index": 133,
+      "enemyId": "EM5305_00_0",
+      "em": "em5305",
+      "species": "INVARID",
+      "name": "咬鱼",
+      "jpName": "",
+      "iconColor": "I_BROWN",
+      "icon": "模型/icons/em5305.png"
+    },
+    {
+      "index": 134,
+      "enemyId": "EM5306_00_0",
+      "em": "em5306",
+      "species": "INVARID",
+      "name": "小金鱼",
+      "jpName": "",
+      "iconColor": "I_YELLOW",
+      "icon": "模型/icons/em5306.png"
+    },
+    {
+      "index": 135,
+      "enemyId": "EM5307_00_0",
+      "em": "em5307",
+      "species": "INVARID",
+      "name": "黄金鱼",
+      "jpName": "",
+      "iconColor": "I_YELLOW",
+      "icon": "模型/icons/em5307.png"
+    },
+    {
+      "index": 136,
+      "enemyId": "EM5308_00_0",
+      "em": "em5308",
+      "species": "INVARID",
+      "name": "白金鱼",
+      "jpName": "",
+      "iconColor": "I_WHITE",
+      "icon": "模型/icons/em5308.png"
+    },
+    {
+      "index": 137,
+      "enemyId": "EM5309_00_0",
+      "em": "em5309",
+      "species": "INVARID",
+      "name": "破裂龙鱼",
+      "jpName": "",
+      "iconColor": "I_RED",
+      "icon": "模型/icons/em5309.png"
+    },
+    {
+      "index": 138,
+      "enemyId": "EM5310_00_0",
+      "em": "em5310",
+      "species": "INVARID",
+      "name": "爆裂龙鱼",
+      "jpName": "",
+      "iconColor": "I_RED",
+      "icon": "模型/icons/em5310.png"
+    },
+    {
+      "index": 139,
+      "enemyId": "EM5311_00_0",
+      "em": "em5311",
+      "species": "INVARID",
+      "name": "火药金鱼",
+      "jpName": "",
+      "iconColor": "I_RED",
+      "icon": "模型/icons/em5311.png"
+    },
+    {
+      "index": 140,
+      "enemyId": "EM5312_00_0",
+      "em": "em5312",
+      "species": "INVARID",
+      "name": "大王旗鱼",
+      "jpName": "",
+      "iconColor": "I_ULTRAMARINE",
+      "icon": "模型/icons/em5312.png"
+    },
+    {
+      "index": 141,
+      "enemyId": "EM5313_00_0",
+      "em": "em5313",
+      "species": "INVARID",
+      "name": "化石腔棘鱼",
+      "jpName": "",
+      "iconColor": "I_SKY",
+      "icon": "模型/icons/em5313.png"
+    },
+    {
+      "index": 142,
+      "enemyId": "EM5314_00_0",
+      "em": "em5314",
+      "species": "INVARID",
+      "name": "玻璃异形鱼",
+      "jpName": "",
+      "iconColor": "I_WHITE",
+      "icon": "模型/icons/em5314.png"
+    },
+    {
+      "index": 143,
+      "enemyId": "EM5315_00_0",
+      "em": "em5315",
+      "species": "INVARID",
+      "name": "入道乌贼",
+      "jpName": "",
+      "iconColor": "I_WHITE",
+      "icon": "模型/icons/em5315.png"
+    },
+    {
+      "index": 144,
+      "enemyId": "EM5316_00_0",
+      "em": "em5316",
+      "species": "INVARID",
+      "name": "大珍鲈",
+      "jpName": "",
+      "iconColor": "I_MOS",
+      "icon": "模型/icons/em5316.png"
+    },
+    {
+      "index": 145,
+      "enemyId": "EM5317_00_0",
+      "em": "em5317",
+      "species": "INVARID",
+      "name": "盾章菊螺",
+      "jpName": "",
+      "iconColor": "I_MOS",
+      "icon": "模型/icons/em5317.png"
+    },
+    {
+      "index": 146,
+      "enemyId": "EM5317_09_0",
+      "em": "em5317",
+      "species": "INVARID",
+      "name": "瑰丽盾章菊螺",
+      "jpName": "",
+      "iconColor": "I_MOS",
+      "icon": "模型/icons/em5317.png"
+    },
+    {
+      "index": 147,
+      "enemyId": "EM5318_00_0",
+      "em": "em5318",
+      "species": "INVARID",
+      "name": "带卵弓鳍鱼",
+      "jpName": "",
+      "iconColor": "I_VERMILION",
+      "icon": "模型/icons/em5318.png"
+    },
+    {
+      "index": 148,
+      "enemyId": "EM5319_00_0",
+      "em": "em5319",
+      "species": "INVARID",
+      "name": "盲鲈",
+      "jpName": "",
+      "iconColor": "I_PINK",
+      "icon": "模型/icons/em5319.png"
+    },
+    {
+      "index": 149,
+      "enemyId": "EM1164_00_0",
+      "em": "em1164",
+      "species": "鸟龙种",
+      "name": "鹭鹰龙",
+      "jpName": "",
+      "iconColor": "I_NONE",
+      "icon": "模型/icons/em1164.png"
+    }
+  ]
+}

@@ -1,0 +1,1341 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>MH-studio</title>
+    <style>
+      :root {
+        --bg: #16161e;
+        --panel: #1e1e2a;
+        --panel-2: #242433;
+        --border: #34344a;
+        --fg: #eceaf6;
+        --fg-dim: #9b97b3;
+        --accent: #7c6cf0;
+        --accent-2: #56c8d8;
+        --ok: #62d2a2;
+      }
+      * { box-sizing: border-box; }
+      html, body { height: 100%; }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--fg);
+        font: 13px/1.5 "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+      }
+      header {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 8px 12px;
+        background: var(--panel);
+        border-bottom: 1px solid var(--border);
+        flex: 0 0 auto;
+      }
+      header .title { font-weight: 700; font-size: 14px; letter-spacing: 0.5px; }
+      header input {
+        flex: 1 1 auto;
+        min-width: 120px;
+        background: var(--panel-2);
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        color: var(--fg);
+        font: inherit;
+        padding: 5px 8px;
+        outline: none;
+      }
+      header input:focus { border-color: var(--accent); }
+      button {
+        background: var(--panel-2);
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        color: var(--fg);
+        font: inherit;
+        padding: 5px 12px;
+        cursor: pointer;
+      }
+      button:hover { border-color: var(--accent); }
+      button.on { border-color: var(--accent); color: var(--accent-2); }
+      button.primary {
+        background: linear-gradient(135deg, var(--accent), var(--accent-2));
+        border: none;
+        color: #fff;
+      }
+      #status { color: var(--fg-dim); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 280px; }
+
+      /* ---- 顶栏：代际选项卡（MHW / MHR / MHWS） ---- */
+      header.topbar { padding: 7px 12px; }
+      header.toolbar { background: var(--bg); padding: 6px 12px; gap: 8px; }
+      header .grow { flex: 1 1 auto; }
+      .gen-tabs {
+        display: inline-flex;
+        align-items: center;
+        gap: 3px;
+        padding: 2px;
+        background: var(--panel-2);
+        border: 1px solid var(--border);
+        border-radius: 9px;
+      }
+      .gen-tab {
+        border: 1px solid transparent;
+        background: transparent;
+        color: var(--fg-dim);
+        font-weight: 700;
+        font-size: 12px;
+        letter-spacing: 0.6px;
+        padding: 4px 16px;
+        border-radius: 7px;
+      }
+      .gen-tab:hover { color: var(--fg); border-color: var(--border); }
+      .gen-tab.active {
+        color: var(--fg);
+        border-color: var(--accent);
+        background: linear-gradient(135deg, rgba(124, 108, 240, 0.32), rgba(86, 200, 216, 0.18));
+      }
+
+      /* ---- 三选项卡面板：每个窗格内部滚动，避免长内容超出屏幕选不到 ---- */
+      #paths-panel {
+        flex: 0 0 auto;
+        background: var(--panel);
+        border-bottom: 1px solid var(--border);
+        display: flex;
+        flex-direction: column;
+        min-height: 0;
+      }
+      #paths-panel[hidden] { display: none; }
+      .tab-pane {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        padding: 10px 12px 12px;
+        max-height: min(52vh, 620px);
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        scrollbar-gutter: stable;
+        scrollbar-width: thin;
+        scrollbar-color: var(--accent) rgba(255, 255, 255, 0.06);
+      }
+      .tab-pane[hidden] { display: none; }
+      .tab-pane::-webkit-scrollbar { width: 12px; height: 12px; }
+      .tab-pane::-webkit-scrollbar-track { background: rgba(255, 255, 255, 0.06); border-radius: 6px; }
+      .tab-pane::-webkit-scrollbar-thumb {
+        background: rgba(124, 108, 240, 0.75);
+        border-radius: 6px;
+        border: 2px solid transparent;
+        background-clip: padding-box;
+        min-height: 28px;
+      }
+      .tab-pane::-webkit-scrollbar-thumb:hover {
+        background: rgba(124, 108, 240, 0.95);
+        background-clip: padding-box;
+        border: 2px solid transparent;
+      }
+      .pane-note { margin: 0; font-size: 12px; color: var(--fg-dim); line-height: 1.5; }
+      .pane-note b { color: var(--accent-2); }
+      .enemy-grid {
+        max-height: 210px;
+        overflow: auto;
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+        gap: 6px;
+        padding: 4px 0;
+      }
+
+      /* 模型转换面板 */
+      #convert-panel {
+        flex: 0 0 auto;
+        background: var(--panel);
+        border-bottom: 1px solid var(--border);
+        padding: 10px 12px;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      #convert-panel[hidden] { display: none; }
+      .convert-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+      .cv-orig { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--fg); white-space: nowrap; }
+      .convert-row input[type="text"], .convert-row input:not([type]) {
+        flex: 1 1 260px;
+        min-width: 180px;
+        background: var(--panel-2);
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        color: var(--fg);
+        font: inherit;
+        padding: 5px 8px;
+        outline: none;
+      }
+      .convert-row input:focus { border-color: var(--accent); }
+      .cv-label { flex: 0 0 auto; color: var(--fg-dim); font-size: 12px; width: 92px; }
+      /* 模型信息（读 mrl3 / lmt 之后展示，转换前先看清楚） */
+      #cv-model { display: flex; flex-direction: column; gap: 8px; }
+      #cv-model[hidden] { display: none; }
+      .cv-sum { font-size: 12px; color: var(--fg-dim); line-height: 1.55; }
+      .cv-sum b { color: var(--fg); font-weight: 600; }
+      .cv-sum .warn { color: #ffb86b; }
+      .cv-sum .bad { color: #ff9a9a; }
+      #cv-lmt {
+        flex: 1 1 240px;
+        min-width: 180px;
+        background: var(--panel-2);
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        color: var(--fg);
+        font: inherit;
+        padding: 4px 6px;
+      }
+      .cv-mot-list {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+        gap: 2px 10px;
+        max-height: 132px;
+        overflow-y: auto;
+        background: var(--panel-2);
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        padding: 6px 8px;
+      }
+      .cv-mot-list:empty { display: none; }
+      .cv-mot-list label {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 12px;
+        color: var(--fg-dim);
+        cursor: pointer;
+        white-space: nowrap;
+      }
+      .cv-mot-list label.on { color: var(--fg); }
+      .cv-mot-list label.dup { opacity: 0.55; }
+      .cv-mot-list .idx { color: var(--accent-2); min-width: 34px; }
+      .cv-mats { font-size: 12px; color: var(--fg-dim); line-height: 1.75; padding: 6px 0; }
+      .cv-mats .row { display: flex; gap: 8px; flex-wrap: wrap; }
+      .cv-mats .mname { color: var(--fg); }
+      .cv-mats .miss { color: #ff9a9a; }
+      .cv-mats .texonly { color: #ffb86b; }
+      #cv-detect { flex: 1 1 auto; min-width: 200px; }
+      #cv-detect.ok { color: var(--ok); }
+      #cv-detect.err { color: #ff9a9a; }
+      .cv-options { color: var(--fg-dim); }
+      .cv-options summary { cursor: pointer; color: var(--accent-2); font-size: 12px; }
+      .cv-options .opt-grid {
+        display: grid;
+        /* 220px 太窄：标签文字会被 range 挤成竖排（「贴图长边上限」拆成 6 行） */
+        grid-template-columns: repeat(auto-fill, minmax(252px, 1fr));
+        gap: 6px 14px;
+        margin-top: 8px;
+      }
+      .cv-options .opt { display: flex; align-items: center; gap: 6px; font-size: 12px; white-space: nowrap; }
+      .cv-options .opt input[type="range"] { flex: 1 1 60px; width: auto; min-width: 60px; }
+      .cv-options .opt input[type="checkbox"] { flex: 0 0 auto; margin: 0; }
+      .cv-options .opt-actions { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+      .cv-options .opt .v { color: var(--fg); width: 34px; text-align: right; }
+      #cv-log {
+        margin: 0;
+        padding: 8px 10px;
+        max-height: 180px;
+        overflow: auto;
+        background: #101018;
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        font: 11px/1.45 ui-monospace, Consolas, monospace;
+        color: #b9b6cc;
+        white-space: pre-wrap;
+        word-break: break-all;
+      }
+      #cv-log[hidden] { display: none; }
+
+      main { flex: 1 1 auto; display: flex; min-height: 0; }
+
+      /* 左侧动作目录 */
+      aside {
+        flex: 0 0 320px;
+        border-right: 1px solid var(--border);
+        background: var(--panel);
+        display: flex;
+        flex-direction: column;
+        min-height: 0;
+      }
+      #search {
+        margin: 8px;
+        background: var(--panel-2);
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        color: var(--fg);
+        font: inherit;
+        padding: 5px 8px;
+        outline: none;
+      }
+      #motion-list { flex: 1 1 auto; overflow-y: auto; padding: 0 8px 8px; }
+      .set-head {
+        padding: 7px 6px 3px;
+        color: var(--accent-2);
+        font-weight: 700;
+        font-size: 12px;
+        letter-spacing: 0.4px;
+        cursor: pointer;
+        user-select: none;
+        display: flex;
+        justify-content: space-between;
+      }
+      .motion-item {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 5px 8px;
+        border-radius: 6px;
+        cursor: pointer;
+        border: 1px solid transparent;
+      }
+      .motion-item:hover { background: var(--panel-2); }
+      .motion-item.active { background: var(--panel-2); border-color: var(--accent); }
+      .motion-item .name { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .motion-item .meta { color: var(--fg-dim); font-size: 11px; flex: 0 0 auto; }
+      .motion-item .renamed { color: var(--ok); }
+      .badge {
+        flex: 0 0 auto;
+        font-size: 10px;
+        color: var(--fg-dim);
+        border: 1px solid var(--border);
+        border-radius: 4px;
+        padding: 0 4px;
+      }
+
+      /* 右侧预览区 */
+      section { flex: 1 1 auto; display: flex; flex-direction: column; min-width: 0; }
+      #viewport { flex: 1 1 auto; position: relative; min-height: 0; }
+      #viewport canvas { display: block; width: 100%; height: 100%; }
+      #empty-hint {
+        position: absolute; inset: 0;
+        display: flex; align-items: center; justify-content: center;
+        color: var(--fg-dim); pointer-events: none;
+      }
+      #btn-fit {
+        position: absolute; right: 12px; top: 12px;
+        background: rgba(30, 32, 44, 0.85);
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        color: var(--fg);
+        padding: 5px 12px;
+        cursor: pointer;
+        z-index: 2;
+      }
+      #btn-fit:hover { background: rgba(48, 52, 70, 0.9); }
+      /* 拖拽模式切换：模型模式（左键转模型，物理需要）↔ 相机模式（标准 Orbit：左键转视角/右键平移/滚轮缩放） */
+      #btn-rotate-mode {
+        position: absolute; right: 12px; top: 52px;
+        background: rgba(30, 32, 44, 0.85);
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        color: var(--fg);
+        padding: 5px 12px;
+        cursor: pointer;
+        z-index: 2;
+      }
+      #btn-rotate-mode:hover { background: rgba(48, 52, 70, 0.9); }
+      #btn-rotate-mode.camera { border-color: var(--accent); color: var(--accent-2); }
+      /* 复位模型：与「适应视图」同组，放在右上角取景按钮下方（快捷键 R） */
+      #btn-reset {
+        position: absolute; right: 12px; top: 92px;
+        background: rgba(30, 32, 44, 0.85);
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        color: var(--fg);
+        padding: 5px 12px;
+        cursor: pointer;
+        z-index: 2;
+      }
+      #btn-reset:hover { background: rgba(48, 52, 70, 0.9); }
+      #btn-grid-toggle {
+        position: absolute; right: 12px; top: 132px;
+        background: rgba(30, 32, 44, 0.85);
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        color: var(--fg);
+        padding: 5px 12px;
+        cursor: pointer;
+        z-index: 2;
+      }
+      #btn-grid-toggle:hover { background: rgba(48, 52, 70, 0.9); }
+      #btn-grid-toggle.off { color: var(--fg-dim); }
+      /* 实时参数浮层：右下角，避开左上的载入自证 HUD 和右上的「适应视图」 */
+      #live {
+        position: absolute; right: 12px; bottom: 12px; width: 232px;
+        padding: 8px 10px 6px;
+        background: rgba(18, 20, 30, 0.86);
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        color: #dfe6f5; font-size: 11px;
+        z-index: 5;
+        /* 全部展开时内容会超过视口高度：限制高度 + 内部滚动，否则顶部内容被顶出视口无法操作。
+           高度用「相对父容器」的 100%（不能写 100vh：视口上方还有工具栏，100vh 会超出去）。 */
+        max-height: calc(100% - 24px);
+        overflow-y: auto;
+        overscroll-behavior: contain;
+      }
+      #live[hidden] { display: none; }
+      #live .live-hd {
+        display: flex; align-items: center; gap: 6px; cursor: pointer; list-style: none;
+      }
+      #live > summary::-webkit-details-marker { display: none; }
+      #live > summary::before { content: '▸'; color: #8fa0bb; }
+      #live[open] > summary::before { content: '▾'; }
+      #live[open] .live-hd { margin-bottom: 5px; }
+      #live .live-title { font-weight: 600; }
+      #live .live-note { color: #8fa0bb; flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      #live button {
+        padding: 1px 7px; font-size: 11px; background: rgba(48, 52, 70, 0.9);
+        border: 1px solid var(--border); border-radius: 5px; color: var(--fg);
+      }
+      #live .lv { display: flex; align-items: center; gap: 6px; margin: 2px 0; }
+      #live .lv > span { width: 62px; color: #b9c4d8; }
+      #live .lv input[type="range"] { flex: 1 1 auto; min-width: 0; }
+      #live .lv b { width: 34px; text-align: right; font-weight: 500; color: #9fe0c8; }
+      #live .lv-cb > span { width: auto; }
+      #live .lv input[disabled] { opacity: 0.35; }
+      #live .live-sec { margin-top: 6px; border-top: 1px solid var(--border); padding-top: 5px; }
+/* 实时参数内的各分类默认折叠。 */
+#live details.lv-sec {
+  margin: 5px 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 3px 8px 5px;
+  background: rgba(255,255,255,.012);
+}
+#live details.lv-sec > summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: #cfd8e8;
+  padding: 3px 0;
+  user-select: none;
+  list-style: none;
+}
+#live details.lv-sec > summary::-webkit-details-marker { display: none; }
+#live details.lv-sec > summary::before { content: '▸ '; color: #7f8da3; }
+#live details.lv-sec[open] > summary::before { content: '▾ '; }
+#live details.lv-sec[open] > summary { margin-bottom: 3px; color: #e3e9f4; }
+#live details.lv-sec .lv { margin: 1px 0; }
+      #live .live-sec-hd { display: flex; align-items: center; gap: 6px; margin-bottom: 3px; }
+      #live .live-sec-hd > span:first-child { color: #b9c4d8; }
+      #live .lv-part { display: flex; align-items: center; gap: 6px; margin: 1px 0; }
+      #live .lv-part input { margin: 0; }
+      #live .lv-part .pn { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      #live .lv-part .pv { color: #8fa0bb; font-size: 10px; }
+      #live #lv-blink { margin-top: 4px; width: 100%; }
+      footer {
+        flex: 0 0 auto;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 8px 12px;
+        background: var(--panel);
+        border-top: 1px solid var(--border);
+        flex-wrap: wrap;
+      }
+      footer .grow { flex: 1 1 auto; }
+      #rename {
+        background: var(--panel-2);
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        color: var(--fg);
+        font: inherit;
+        padding: 5px 8px;
+        outline: none;
+        width: 220px;
+      }
+      #rename:focus { border-color: var(--accent); }
+      #progress { color: var(--fg-dim); font-size: 12px; min-width: 90px; text-align: right; }      input[type="range"] { width: 140px; }
+      .hint { color: var(--fg-dim); font-size: 11px; }
+      .cv-capability { margin: 0 0 6px; overflow-wrap: anywhere; }
+
+      /* 视口左上角的载入自证面板 */
+      #hud {
+        position: absolute;
+        top: 8px;
+        left: 8px;
+        padding: 6px 9px;
+        border-radius: 6px;
+        background: rgba(0, 0, 0, 0.42);
+        color: #dfe6f5;
+        font: 11px/1.5 ui-monospace, Consolas, monospace;
+        pointer-events: none;
+        z-index: 4;
+      }
+      /* 每行一个 div；不要再开 white-space:pre，否则标签之间的换行会渲染成空行 */
+      #hud-details { pointer-events: auto; }
+      #hud-details > summary { cursor: pointer; user-select: none; color: #9fe0c8; font-weight: 600; white-space: nowrap; }
+      #hud-details > div { white-space: nowrap; }
+      #hud-file { color: #9fe0c8; }
+      #hud-key { color: #cfd8ea; }
+      #hud-perf { color: #a9b6cc; }
+      #hud.warn #hud-key { color: #ffcc66; }
+
+      /* 目录选择器：浏览器形态下代替 pywebview 的原生 pick_folder */
+      #browse-modal,
+      #cv-name-modal,
+      #settings-modal {
+        position: fixed;
+        inset: 0;
+        background: rgba(0, 0, 0, 0.55);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        z-index: 50;
+      }
+      #browse-modal[hidden], #cv-name-modal[hidden], #settings-modal[hidden] { display: none; }
+      #cv-name-input {
+        width: auto;
+        flex: 1 1 auto;
+        min-width: 0;
+        box-sizing: border-box;
+        background: var(--panel-2);
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        color: var(--fg);
+        font: inherit;
+        padding: 6px 8px;
+        outline: none;
+      }
+      #cv-name-input:focus { border-color: var(--accent); }
+      .cv-act-group {
+        grid-column: 1 / -1;
+        color: var(--accent-2);
+        font-size: 11px;
+        font-weight: 700;
+        padding: 5px 0 1px;
+        border-top: 1px solid rgba(255,255,255,.06);
+        margin-top: 2px;
+      }
+      .cv-act-group:first-child { border-top: none; margin-top: 0; }
+      .bm-box {
+        width: min(720px, 88vw);
+        max-height: 76vh;
+        display: flex;
+        flex-direction: column;
+        background: var(--panel);
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        box-shadow: 0 18px 48px rgba(0, 0, 0, 0.5);
+        overflow: hidden;
+      }
+      .bm-head {
+        padding: 10px 12px;
+        border-bottom: 1px solid var(--border);
+        display: flex;
+        gap: 10px;
+        align-items: baseline;
+      }
+      .bm-title { font-weight: 700; flex: 0 0 auto; }
+      .bm-bar {
+        display: flex;
+        gap: 6px;
+        align-items: center;
+        padding: 8px 12px;
+        border-bottom: 1px solid var(--border);
+      }
+      .bm-bar #bm-up { flex: 0 0 auto; }
+      .bm-bar #bm-jump { flex: 0 0 auto; max-width: 130px; }
+      .bm-bar #bm-path {
+        flex: 1 1 auto;
+        min-width: 0;
+        font: 12px ui-monospace, Consolas, monospace;
+      }
+      .bm-path {
+        color: var(--fg-dim);
+        font-size: 11px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        direction: rtl;
+        text-align: left;
+      }
+      .bm-list { flex: 1 1 auto; overflow: auto; padding: 6px; }
+      .bm-item {
+        padding: 6px 10px;
+        border-radius: 6px;
+        cursor: pointer;
+        display: flex;
+        gap: 8px;
+        align-items: center;
+      }
+      .bm-item:hover { background: var(--panel-2); }
+      .bm-item .ic { color: var(--accent-2); }
+      .bm-item .sz { margin-left: auto; color: var(--fg-dim); font-size: 11px; }
+      .bm-file .ic { color: var(--accent); }
+      .bm-file { border: 1px solid transparent; }
+      .bm-file:hover { border-color: var(--accent); }
+      .bm-empty { color: var(--fg-dim); padding: 12px; }
+      .bm-new {
+        flex: 1 1 auto;
+        font: inherit;
+        padding: 2px 6px;
+      }
+      .bm-foot {
+        padding: 10px 12px;
+        border-top: 1px solid var(--border);
+        display: flex;
+        gap: 8px;
+        align-items: center;
+      }
+      .bm-foot .grow { flex: 1 1 auto; }
+      #cv-info { flex: 1 1 auto; }
+      #cv-info.ok { color: var(--ok); }
+      #cv-mats .dim { color: var(--fg-dim); font-size: 11px; }
+      /* ---- 分组与按钮层级：主操作只有一个 primary，其余按重要度降级 ---- */
+      .cv-sec { display: flex; flex-direction: column; gap: 6px; }
+      details.cv-sec[hidden] { display: none !important; }
+      .cv-sec + .cv-sec { border-top: 1px solid var(--border); padding-top: 8px; }
+      details.cv-sec { border-top: 1px solid rgba(255,255,255,.06); padding: 2px 0 6px; }
+  details.cv-sec > summary { list-style: none; cursor: pointer; user-select: none; }
+  details.cv-sec > summary::-webkit-details-marker { display: none; }
+  details.cv-sec > summary::before { content: "▸"; margin-right: 5px; font-size: 10px; opacity: .75; }
+  details.cv-sec[open] > summary::before { content: "▾"; }
+  .cv-sec-body { padding-top: 4px; }
+  .cv-sec-hd { display: flex; align-items: center; gap: 6px; color: var(--fg-dim); font-size: 12px; }
+      .cv-sec-hd b {
+        display: inline-flex; align-items: center; justify-content: center;
+        width: 16px; height: 16px; border-radius: 50%;
+        background: var(--panel-2); border: 1px solid var(--border);
+        color: var(--accent-2); font-size: 10px; font-weight: 600;
+      }
+      button.ghost { background: transparent; border-color: transparent; color: var(--fg-dim); }
+      button.ghost:hover { border-color: var(--border); color: var(--fg); }
+      button.accent { background: transparent; border-color: var(--accent); color: var(--accent-2); }
+      button.accent:hover { background: rgba(124, 108, 240, 0.14); }
+      /* ---- 实时参数：材质 / 部件分节，减少常驻高度 ---- */
+      #live details.lv-sec { margin-top: 4px; border-top: 1px solid var(--border); padding-top: 3px; }
+      #live details.lv-sec > summary {
+        cursor: pointer; color: var(--fg-dim); font-size: 11px; list-style: none;
+        padding: 1px 0;
+      }
+      #live details.lv-sec > summary::-webkit-details-marker { display: none; }
+      #live details.lv-sec > summary::before { content: '▸ '; color: var(--accent-2); }
+      #live details.lv-sec[open] > summary::before { content: '▾ '; }
+    </style>
+  </head>
+  <body>
+    <header class="topbar">
+      <span class="title">MH-studio</span>
+      <div class="gen-tabs" role="tablist" aria-label="游戏代际">
+        <button id="btn-convert" class="gen-tab" type="button" role="tab" data-gen="mhw" title="Monster Hunter: World：chunk 解包 + mod3 模型转换 + ctc 物理">MHW</button>
+        <button id="tab-mhr" class="gen-tab" type="button" role="tab" data-gen="mhr" title="Monster Hunter Rise：pak 解包 + mesh/motlist 转换">MHR</button>
+        <button id="btn-paths" class="gen-tab" type="button" role="tab" data-gen="mhws" title="Monster Hunter Wilds：pak 解包 + 怪物资产解包 + 多动画导出">MHWS</button>
+      </div>
+      <span class="grow"></span>
+      <span id="status"></span>
+      <button id="btn-settings" type="button" class="ghost" title="程序设置、项目仓库与更新检查">程序设置</button>
+    </header>
+    <header class="toolbar">
+      <button id="btn-open-model" type="button" class="ghost" title="浏览并预览已有的 GLB">打开模型…</button>
+      <select id="glb-pick" title="模型目录下的 glb，选中直接预览" style="flex:0 0 260px;width:260px"><option value="">模型列表…</option></select>
+    </header>
+            <details class="cv-options" id="global-convert-options">
+      <summary>转换选项（贴图长边上限对 MHW / MHR 生效，MHWS 保持原尺寸；其余仅 MHW）</summary>
+      <div class="opt-grid">
+        <label class="opt">贴图长边上限 <input id="cv-tex" type="range" min="0" max="4096" step="256" value="0" /><span class="v" id="cv-tex-v">原尺寸</span></label>
+        <label class="opt">法线长边上限 <input id="cv-normal" type="range" min="0" max="4096" step="256" value="0" /><span class="v" id="cv-normal-v">原尺寸</span></label>
+        <label class="opt">RMT 长边上限 <input id="cv-rmt" type="range" min="0" max="4096" step="256" value="0" /><span class="v" id="cv-rmt-v">原尺寸</span></label>
+        <label class="opt">叠加层浓度 <input id="cv-blend" type="range" min="0" max="1" step="0.05" value="0.5" /><span class="v" id="cv-blend-v">0.5</span></label>
+        <label class="opt">叠加层最小 alpha <input id="cv-smin" type="range" min="0" max="0.3" step="0.01" value="0.06" /><span class="v" id="cv-smin-v">0.06</span></label>
+        <label class="opt" title="LMT 关键帧是 8bit 量化值，三次样条会把这点噪声放大成「走到关键帧附近慢半拍、随后猛冲」。这是高斯低通的 σ：0 = 关闭，100ms 是实测压平尖峰又不糊动作的折中">动画平滑 <input id="cv-smooth" type="range" min="0" max="250" step="10" value="100" /><span class="v" id="cv-smooth-v">100ms</span></label>
+          <label class="opt" title="按 mrl3 的折射参数写 KHR_materials_transmission / ior。游戏里冰晶走的是「半透明 + 屏幕空间折射」pass，不写的话只能当实心 alpha-test 片。预览窗口没有背景可折射，觉得发黑就关掉"><input id="cv-ext" type="checkbox" checked /> 材质扩展（透射/折射）</label>
+        <label class="opt" title="保留 LMT 的缩放通道（usage=2）：idle 的呼吸起伏、转向/大幅动作的挤压拉伸。实测 em124 上缩放骨不绑顶点（无视觉影响），em024 有少量顶点受影响（最大约 7cm）。取消勾选 = 丢弃缩放（旧默认）"><input id="cv-scale" type="checkbox" checked /> 保留缩放（呼吸/弹性）</label>
+        <label class="opt" title="逐帧：把曲线采样到等距时间点再写 LINEAR，和 Blender 导出 glTF 的做法完全一致；稀疏曲线：保留 LMT 原始关键帧 + CUBICSPLINE（关键帧间隔 1~15 帧不等，加速度在时间上分布不均）">曲线采样
+          <select id="cv-interp">
+            <option value="baked" selected>逐帧 · 同 Blender</option>
+            <option value="cubic">稀疏曲线</option>
+          </select>
+        </label>
+      </div>
+      <div class="opt-actions">
+        <button id="btn-cv-reset" type="button" class="ghost" title="把所有转换选项恢复成初始值（贴图原尺寸 / 浓度 0.5 / 最小 alpha 0.06 / 平滑 100ms / 材质扩展开 / 逐帧）">恢复默认</button>
+        <span class="hint">贴图原尺寸 · 浓度 0.5 · 平滑 100ms · 扩展开 · 逐帧</span>
+      </div>
+    </details>
+
+<div id="paths-panel" hidden>
+      <!-- ==================== MHW ==================== -->
+      <div class="tab-pane" id="pane-mhw" role="tabpanel" aria-label="MHW" hidden>
+        <p class="pane-note"><b>MHW · Monster Hunter: World</b>　chunk 解包 → mod3 / mrl3 / tex / lmt 模型转换与 ctc 物理</p>
+        <details class="cv-sec">
+          <summary class="cv-sec-hd">MHW 目录设置</summary>
+          <div class="cv-sec-body">
+            <div class="convert-row">
+              <span class="cv-label">游戏目录</span>
+<input id="mhw-game" placeholder="游戏安装目录（含 chunk\chunkG*.bin）" />
+            </div>
+            <div class="convert-row">
+              <span class="cv-label">解包目录</span>
+              <input id="mhw-extract" placeholder="...\MHW（文件写入其 chunk\ 下，也可直接填 ...\chunk）" />
+            </div>
+            <div class="convert-row">
+              <button id="btn-detect-game-mhw" type="button" title="检测「游戏目录」是游戏安装目录还是解包目录">检测目录</button>
+              <button id="btn-save-paths-mhw" type="button" class="primary">保存目录</button>
+              <span id="mhw-paths-info" class="hint"></span>
+            </div>
+          </div>
+        </details>
+        <details class="cv-sec">
+          <summary class="cv-sec-hd">按怪物解包（MHW）</summary>
+          <div class="cv-sec-body">
+            <div class="convert-row">
+              <button id="btn-mhw-enemy-scan" type="button">加载怪物表</button>
+              <span id="mhw-enemy-info" class="hint"></span>
+            </div>
+            <div class="convert-row">
+              <input id="mhw-enemy-search" placeholder="搜索：em 编号（em124）" />
+              <select id="mhw-enemy-species" style="max-width:140px"><option value="">全部物种</option></select>
+              <span id="mhw-enemy-count" class="hint"></span>
+            </div>
+            <div id="mhw-enemy-grid" class="enemy-grid"></div>
+            <div class="convert-row">
+              <span class="cv-label">类型</span>
+              <label style="font-size:12px"><input type="checkbox" class="mhw-enemy-kind" value="mod3" checked> 模型</label>
+              <label style="font-size:12px"><input type="checkbox" class="mhw-enemy-kind" value="mrl3" checked> 材质</label>
+              <label style="font-size:12px"><input type="checkbox" class="mhw-enemy-kind" value="tex" checked> 贴图</label>
+              <label style="font-size:12px"><input type="checkbox" class="mhw-enemy-kind" value="lmt" checked> 动作</label>
+              <label style="font-size:12px"><input type="checkbox" class="mhw-enemy-kind" value="ctc"> 物理</label>
+              <label style="font-size:12px"><input type="checkbox" class="mhw-enemy-kind" value="other"> 其他</label>
+            </div>
+            <div class="convert-row">
+              <progress id="mhw-enemy-progress" value="0" max="100" style="width:240px;height:14px"></progress>
+              <span id="mhw-enemy-progress-text" class="hint"></span>
+            </div>
+            <div class="convert-row">
+              <button id="btn-mhw-enemy-extract" type="button" class="primary">解包选中怪物</button>
+              <button id="btn-mhw-enemy-convert" type="button" class="accent" hidden>转换为 GLB</button>
+            </div>
+            <span id="mhw-enemy-log" class="hint" style="white-space:pre-wrap;line-height:1.5"></span>
+          </div>
+        </details>
+        <details class="cv-sec">
+          <summary class="cv-sec-hd">从 chunk 解包（MHW）</summary>
+          <div class="cv-sec-body">
+            <div class="convert-row">
+              <button id="btn-mhw-scan" type="button">扫描 chunk</button>
+              <span id="mhw-scan-summary" class="hint"></span>
+            </div>
+            <div class="convert-row">
+              <span class="cv-label">资产路径</span>
+              <input id="mhw-query" placeholder="em/em124/00/mod/em124_00.mod3（chunk/ 前缀可省）" />
+              <button id="btn-mhw-find" type="button">查找</button>
+              <button id="btn-mhw-extract" type="button" class="primary">提取</button>
+            </div>
+            <div id="mhw-result" class="hint" style="white-space:pre-wrap;line-height:1.5"></div>
+          </div>
+        </details>
+        <details class="cv-sec">
+          <summary class="cv-sec-hd">源模型（MHW mod3）</summary>
+          <div class="cv-sec-body">
+            <div class="convert-row">
+              <span class="cv-label">源模型</span>
+              <select id="cv-mod3-pick" style="flex:1 1 260px;min-width:180px;background:var(--panel-2);border:1px solid var(--border);border-radius:6px;color:var(--fg);padding:4px 6px"><option value="">（从已解包文件选取 mod3）</option></select>
+              <button id="btn-cv-mod3-refresh" type="button" class="ghost" title="重新扫描 MHW 解包目录里的 .mod3">刷新列表</button>
+            </div>
+            <div class="convert-row">
+              <span class="cv-label">原模型文件夹</span>
+              <input id="cv-dir" placeholder="含 .mod3 的目录" />
+              <button id="btn-cv-browse" type="button" class="ghost">浏览…</button>
+              <button id="btn-cv-detect" type="button">检测</button>
+              <button id="btn-cv-preview-src" type="button" class="accent" title="直接把原模型按预览配置转成临时 GLB 并加载（首次几十秒：解析 + 贴图编码），不用先正式转换">预览原模型</button>
+              <label class="cv-orig" title="预览时贴图用原始分辨率（默认 512 + 快速编码）。原图更清晰，但预览更慢、临时 GLB 更大"><input id="cv-orig-tex" type="checkbox" /> 使用原图</label>
+              <span id="cv-detect" class="hint"></span>
+            </div>
+          </div>
+        </details>
+        <details class="cv-sec" hidden>
+          <summary class="cv-sec-hd">输出与转换（MHW）</summary>
+          <div class="cv-sec-body">
+            <div class="convert-row">
+              <span class="cv-label">输出 GLB</span>
+              <input id="cv-out" placeholder="留空自动：测试用模型/<模型名>/<模型名>.glb" />
+              <button id="btn-cv-out-browse" type="button" class="ghost" title="选择输出目录">浏览…</button>
+              <button id="btn-cv-convert" class="primary" type="button">转换并输出 GLB</button>
+              <button id="btn-cv-export" type="button" class="ghost">导出动作库</button>
+              <button id="btn-cv-preview" type="button" title="加载「输出 GLB」指向的文件（不重新转换）。路径为空时用上次预览/转换的产物">预览模型</button>
+              <button id="btn-cv-load" type="button" hidden>载入动作库</button>
+              <button id="btn-cv-open-out" type="button" hidden>打开输出目录</button>
+            </div>
+            <div class="convert-row">
+              <span id="cv-info" class="hint"></span>
+            </div>
+          </div>
+        </details>
+        <div id="cv-model" hidden>
+          <div class="cv-sec-hd">动作</div>
+          <div id="cv-model-sum" class="cv-sum"></div>
+          <div class="convert-row">
+            <span class="cv-label">动作库</span>
+            <select id="cv-lmt"></select>
+            <span id="cv-mot-count" class="hint"></span>
+            <button id="btn-cv-dups" type="button" class="ghost" hidden title="同一个 lmt 里有很多序号指向完全相同的动作数据（游戏按序号段组织），默认折叠">显示重复</button>
+            <button id="btn-cv-all" type="button" class="ghost">全选</button>
+            <button id="btn-cv-none" type="button" class="ghost">清空</button>
+            <span id="cv-picked" class="hint"></span>
+          </div>
+          <div id="cv-mot-list" class="cv-mot-list"></div>
+          <details class="cv-options">
+            <summary>材质与贴图</summary>
+            <div id="cv-mats" class="cv-mats"></div>
+          </details>
+        </div>
+        
+        <details class="cv-sec" hidden>
+          <summary class="cv-sec-hd">MHW 物理（ctc）</summary>
+          <div class="cv-sec-body">
+            <p id="ctc-capability" class="hint cv-capability" role="status">正在读取转换能力…</p>
+            <div class="convert-row">
+              <span class="cv-label">ctc</span>
+              <input id="ctc-file" placeholder="...\MHW\chunk\em\em001\00\mod\em001_00_0.ctc" />
+              <input id="ctc-clip" aria-label="CTC 基础动作" placeholder="基础动作索引（留空自动，static 静止）" />
+              <button id="btn-ctc-inspect" type="button" aria-describedby="ctc-capability" disabled>解析</button>
+              <button id="btn-ctc-bake" type="button" aria-describedby="ctc-capability" disabled>烘焙到当前模型</button>
+              <span id="ctc-info" class="hint"></span>
+            </div>
+          </div>
+        </details>
+        <pre id="cv-log" hidden></pre>
+      </div>
+
+      <!-- ==================== MHR ==================== -->
+      <div class="tab-pane" id="pane-mhr" role="tabpanel" aria-label="MHR" hidden>
+        <p class="pane-note"><b>MHR · Monster Hunter Rise</b>　pak 解包 → mesh / mdf2 / tex / motlist / chain 模型与动作转换</p>
+        <details class="cv-sec">
+          <summary class="cv-sec-hd">MHR 目录设置</summary>
+          <div class="cv-sec-body">
+            <div class="convert-row">
+              <span class="cv-label">游戏目录</span>
+<input id="mhr-game" placeholder="游戏安装目录（含 re_chunk_000.pak）" />
+            </div>
+            <div class="convert-row">
+              <span class="cv-label">解包目录</span>
+              <input id="mhr-extract" placeholder="解包目录（写入 natives\STM\ 下）" />
+            </div>
+            <div class="convert-row">
+              <span class="cv-label">路径清单</span>
+              <span class="hint">内置 mhrisePC.list（随工坊提供，替换功能后续开放）</span>
+              <button id="btn-detect-game-mhr" type="button" title="检测「游戏目录」是游戏安装目录还是解包目录">检测目录</button>
+              <button id="btn-save-paths-mhr" type="button" class="primary">保存目录</button>
+              <span id="mhr-paths-info" class="hint"></span>
+            </div>
+          </div>
+        </details>
+        <details class="cv-sec">
+          <summary class="cv-sec-hd">按怪物解包（MHR）</summary>
+          <div class="cv-sec-body">
+            <div class="convert-row">
+              <button id="btn-mhr-enemy-scan" type="button">加载怪物表</button>
+              <span id="mhr-enemy-info" class="hint"></span>
+            </div>
+            <div class="convert-row">
+              <input id="mhr-enemy-search" placeholder="搜索：em 编号（em124）" />
+              <select id="mhr-enemy-species" style="max-width:140px"><option value="">全部物种</option></select>
+              <span id="mhr-enemy-count" class="hint"></span>
+            </div>
+            <div id="mhr-enemy-grid" class="enemy-grid"></div>
+            <div class="convert-row">
+              <span class="cv-label">类型</span>
+              <label style="font-size:12px"><input type="checkbox" class="mhr-enemy-kind" value="mesh" checked> 模型</label>
+              <label style="font-size:12px"><input type="checkbox" class="mhr-enemy-kind" value="mdf2" checked> 材质</label>
+              <label style="font-size:12px"><input type="checkbox" class="mhr-enemy-kind" value="tex" checked> 贴图</label>
+              <label style="font-size:12px"><input type="checkbox" class="mhr-enemy-kind" value="motlist" checked> 动作</label>
+              <label style="font-size:12px"><input type="checkbox" class="mhr-enemy-kind" value="chain" checked> 物理</label>
+              <label style="font-size:12px"><input type="checkbox" class="mhr-enemy-kind" value="pfb"> pfb</label>
+              <label style="font-size:12px"><input type="checkbox" class="mhr-enemy-kind" value="user"> 参数</label>
+              <label style="font-size:12px"><input type="checkbox" class="mhr-enemy-kind" value="other"> 其他</label>
+            </div>
+            <div class="convert-row">
+              <progress id="mhr-enemy-progress" value="0" max="100" style="width:240px;height:14px"></progress>
+              <span id="mhr-enemy-progress-text" class="hint"></span>
+            </div>
+            <div class="convert-row">
+              <button id="btn-mhr-enemy-extract" type="button" class="primary">解包选中怪物</button>
+              <button id="btn-mhr-enemy-convert" type="button" class="accent" hidden>转换为 GLB</button>
+            </div>
+            <span id="mhr-enemy-log" class="hint" style="white-space:pre-wrap;line-height:1.5"></span>
+          </div>
+        </details>
+        <details class="cv-sec">
+          <summary class="cv-sec-hd">从 pak 解包（MHR）</summary>
+          <div class="cv-sec-body">
+            <div class="convert-row">
+              <button id="btn-mhr-scan-paks" type="button">扫描 pak</button>
+              <span id="mhr-pak-summary" class="hint"></span>
+            </div>
+            <div class="convert-row">
+              <span class="cv-label">资产路径</span>
+              <input id="mhr-pak-query" placeholder="enemy/em124/00/mod/em124_00.mesh.2109148288（natives/STM/ 可省）" />
+              <button id="btn-mhr-pak-find" type="button">查找</button>
+              <button id="btn-mhr-pak-extract" type="button" class="primary">提取</button>
+            </div>
+            <div id="mhr-pak-result" class="hint" style="white-space:pre-wrap;line-height:1.5"></div>
+          </div>
+        </details>
+        <details class="cv-sec" hidden>
+          <summary class="cv-sec-hd">Rise 模型 + 动作（纯自研，无需 Noesis/Blender）</summary>
+          <div class="cv-sec-body">
+            <p id="rise-capability" class="hint cv-capability" role="status">正在读取转换能力…</p>
+            <div class="convert-row">
+              <span class="cv-label">mesh</span>
+              <input id="rise-mesh" placeholder="...\enemy\em001\00\mod\em001_00.mesh.2109148288" />
+            </div>
+            <div class="convert-row">
+              <span class="cv-label">mdf2</span>
+              <input id="rise-mdf" placeholder="...\em001_00.mdf2.23（可留空）" />
+            </div>
+            <div class="convert-row">
+              <span class="cv-label">tex-root</span>
+              <input id="rise-texroot" value="" placeholder="含 natives 的根目录" />
+            </div>
+            <div class="convert-row">
+              <span class="cv-label">motlist</span>
+              <input id="rise-motlist" placeholder="...\mot\em001_00_00.motlist.528（可留空=只转模型）" />
+              <input id="rise-clip" placeholder="clip 序号" value="0" title="motlist 里第几个 mot（0 起）" style="max-width:90px" />
+              <label class="lv" title="网格缩放：MHR 网格已经是米，保持 1.0；若模型明显偏小/偏大再调"><span>缩放</span><input id="rise-scale" value="1.0" style="width:64px"></label>
+            </div>
+            <div class="convert-row">
+              <span class="cv-label">物理 chain</span>
+              <input id="rise-physics" placeholder="...\em124_00.chain.48（可留空=不加物理）" />
+            </div>
+            <div class="convert-row">
+              <span class="cv-label">输出 GLB</span>
+              <input id="rise-out" placeholder="留空自动：测试用模型\rise\<名字>_anim.glb" />
+              <button id="btn-rise-convert" class="primary" type="button" aria-describedby="rise-capability" disabled>Rise 转换（+动画）</button>
+              <button id="btn-rise-preview" type="button">预览</button>
+              <button id="btn-rise-geometry" type="button" hidden>预览仅几何</button>
+              <span id="rise-info" class="hint"></span>
+            </div>
+          </div>
+        </details>
+      </div>
+
+      <!-- ==================== MHWS ==================== -->
+      <div class="tab-pane" id="pane-mhws" role="tabpanel" aria-label="MHWS" hidden>
+        <p class="pane-note"><b>MHWS · Monster Hunter Wilds</b>　pak 解包 / 按怪物解包 / Wwise 音频 / 多动画导出</p>
+        <details class="cv-sec">
+          <summary class="cv-sec-hd">目录设置</summary>
+          <div class="cv-sec-body">
+            <div class="convert-row">
+              <span class="cv-label">游戏目录</span>
+<input id="path-game" placeholder="游戏安装目录" />
+            </div>
+            <div class="convert-row">
+              <span class="cv-label">解包目录</span>
+              <input id="path-extract" placeholder="解包目录（natives/STM 的上一级）" />
+            </div>
+            <div class="convert-row">
+              <button id="btn-detect-game" type="button" title="检测「游戏目录」是游戏安装目录还是解包目录">检测目录</button>
+              <button id="btn-save-paths" type="button" class="primary">保存目录</button>
+              <span id="paths-info" class="hint"></span>
+            </div>
+          </div>
+        </details>
+        <details class="cv-sec">
+          <summary class="cv-sec-hd">按怪物解包（Wilds）</summary>
+          <div class="cv-sec-body">
+            <div class="convert-row">
+              <span class="cv-label">路径清单</span>
+              <span class="hint">内置 MHWs.list（随工坊提供，替换功能后续开放）</span>
+              <button id="btn-enemy-scan" type="button">加载怪物表</button>
+              <span id="enemy-info" class="hint"></span>
+            </div>
+            <div class="convert-row">
+              <input id="enemy-search" placeholder="搜索：名字 / enemyId / 物种" />
+              <select id="enemy-species" style="max-width:150px"><option value="">全部物种</option></select>
+              <span id="enemy-count" class="hint"></span>
+            </div>
+            <div id="enemy-grid" class="enemy-grid"></div>
+            <div class="convert-row">
+              <span class="cv-label">类型</span>
+              <label style="font-size:12px"><input type="checkbox" class="enemy-kind" value="mesh" checked> 模型</label>
+              <label style="font-size:12px"><input type="checkbox" class="enemy-kind" value="mdf2" checked> 材质</label>
+              <label style="font-size:12px"><input type="checkbox" class="enemy-kind" value="tex" checked> 贴图</label>
+              <label style="font-size:12px"><input type="checkbox" class="enemy-kind" value="chain2" checked> 物理</label>
+              <label style="font-size:12px"><input type="checkbox" class="enemy-kind" value="sfur" checked> 壳毛</label>
+              <label style="font-size:12px"><input type="checkbox" class="enemy-kind" value="motlist" checked> 动作</label>
+              <label style="font-size:12px"><input type="checkbox" class="enemy-kind" value="user"> 参数</label>
+              <label style="font-size:12px"><input type="checkbox" class="enemy-kind" value="efx"> 特效</label>
+            </div>
+            <div class="convert-row">
+              <progress id="enemy-progress" value="0" max="100" style="width:240px;height:14px"></progress>
+              <span id="enemy-progress-text" class="hint"></span>
+            </div>
+            <div class="convert-row">
+              <button id="btn-enemy-extract" type="button" class="primary">解包选中怪物</button>
+              <button id="btn-convert-ch90" type="button" class="accent" hidden>转换为 GLB</button>
+            </div>
+            <div class="convert-row">
+              <button id="btn-enemy-audio" type="button">解包音频（Wwise）</button>
+              <span id="enemy-audio-info" class="hint"></span>
+            </div>
+            <div id="enemy-audio-list" style="max-height:170px;overflow:auto;display:flex;flex-direction:column;gap:2px"></div>
+            <span id="enemy-log" class="hint" style="white-space:pre-wrap;line-height:1.5"></span>
+          </div>
+        </details>
+        <details class="cv-sec">
+          <summary class="cv-sec-hd">从 pak 解包（Wilds）</summary>
+          <div class="cv-sec-body">
+            <div class="convert-row">
+              <button id="btn-scan-paks" type="button">扫描 pak</button>
+              <span id="pak-summary" class="hint"></span>
+            </div>
+            <div class="convert-row">
+              <span class="cv-label">资产路径</span>
+              <input id="pak-query" placeholder="streaming/Art/Model/Character/ch90/082/0000/xxx.tex.241106027（natives/STM/ 可省）" />
+              <button id="btn-pak-find" type="button">查找</button>
+              <button id="btn-pak-extract" type="button" class="primary">提取</button>
+            </div>
+            <div id="pak-result" class="hint" style="white-space:pre-wrap;line-height:1.5"></div>
+          </div>
+        </details>
+        <details class="cv-sec" hidden>
+          <summary class="cv-sec-hd">多动画导出（Wilds motlist）</summary>
+          <div class="cv-sec-body">
+            <div class="convert-row">
+              <span class="cv-label">motlist 目录</span>
+              <input id="anim-dir" placeholder="...\Motion\Enemy\em0082" />
+              <button id="btn-anim-scan" type="button">扫描</button>
+              <span id="anim-info" class="hint"></span>
+            </div>
+            <div class="convert-row">
+              <span class="cv-label">motlist</span>
+              <select id="anim-motlist" style="flex:1;max-width:none"></select>
+            </div>
+            <div class="convert-row" style="align-items:flex-start">
+              <span class="cv-label">clip</span>
+              <div id="anim-clips" style="flex:1;max-height:150px;overflow:auto;display:flex;flex-wrap:wrap;gap:4px 14px"></div>
+            </div>
+            <div class="convert-row">
+              <span class="cv-label">基底 glb</span>
+              <input id="anim-base" placeholder="带骨骼的模型，如 模型\ch90_082.glb" />
+            </div>
+            <div class="convert-row">
+              <span class="cv-label">输出</span>
+              <input id="anim-out" placeholder="...\_多动画.glb" />
+              <button id="btn-anim-export" type="button" class="primary">导出</button>
+            </div>
+            <div class="convert-row">
+              <span class="cv-label">动画选项</span>
+              <label style="font-size:12px"><input type="checkbox" id="opt-keep-motion" checked> 保留位移</label>
+              <label style="font-size:12px"><input type="checkbox" id="opt-strip-rot"> 去转向旋转</label>
+              <label style="font-size:12px"><input type="checkbox" id="opt-lock-hipy"> 锁四足高度</label>
+              <span class="hint">去转向=不再原地拧；锁高度=四足共面但丢起伏</span>
+            </div>
+            <div class="convert-row">
+              <span class="cv-label">过渡(秒)</span>
+              <input id="anim-fade" value="0.2" style="max-width:70px" />
+              <span class="cv-label">采样 fps</span>
+              <input id="anim-fps" value="60" style="max-width:70px" />
+              <button id="btn-anim-concat" type="button" class="accent">串联成一条动画</button>
+              <span class="hint">（按勾选顺序拼接，段间交叉淡化）</span>
+            </div>
+            <div id="anim-log" class="hint" style="white-space:pre-wrap;line-height:1.5"></div>
+          </div>
+        </details>
+      </div>
+    </div>
+        <main>
+      <aside>
+        <input id="search" placeholder="搜索（名字 / set#序号）" />
+        <div id="motion-list"></div>
+      </aside>
+      <section>
+        <div id="viewport">
+          <div id="empty-hint">点上方「打开模型…」或从「模型列表…」选一个 GLB；也可以在「模型转换」里点「预览模型」直接看单个 GLB</div>
+          <!-- 载入自证：文件名 / 动作数 / fps·顿挫 / 当前动作的关键帧密度。
+               之前排查「换了文件却没变化」就是因为界面上看不出到底在播哪一份。 -->
+          <div id="hud">
+            <details id="hud-details">
+              <summary id="hud-summary">模型信息</summary>
+              <div id="hud-file">未载入</div>
+              <div id="hud-key">—</div>
+              <div id="hud-perf">—</div>
+              <div id="hud-spring">—</div>
+            </details>
+          </div>
+          <button id="btn-fit" title="重新取景（Ctrl+F）">适应视图</button>
+          <button id="btn-rotate-mode" title="左键拖拽=旋转模型（物理需要）；点击或按 Tab 切到旋转相机">拖拽: 模型</button>
+          <button id="btn-reset" type="button" title="把模型恢复到刚加载时的朝向和位置（快捷键 R）">复位模型</button>
+          <button id="btn-grid-toggle" type="button" title="显示或隐藏地面网格线（打开实时参数里的地面/地形区可看到同步复选框）">网格：开</button>
+          <!-- 实时参数：改动直接作用在**已加载的模型**上（改材质属性），不再走
+               转换 —— convert.py 光解析 mod3 就要 18 秒，重转做不到实时。
+               初值取自模型里已有的值，也就是转换时从 .mrl3 读出来的游戏配置。 -->
+          <details id="live" hidden>
+            <summary class="live-hd">
+              <span class="live-title">实时参数</span>
+              <span id="live-src" class="live-note"></span>
+            </summary>
+            <button id="live-reset" type="button" title="恢复模型的材质参数">恢复默认</button>
+            <details class="lv-sec">
+              <summary>材质</summary>
+            <label class="lv" title="tAlbedoBlendMap 那一层的整体浓度（第二层几何的不透明度）"><span>叠加层浓度</span><input id="lv-blend" type="range" min="0" max="1" step="0.05" value="0.5" /><b id="lv-blend-v">0.50</b></label>
+            <label class="lv" title="0 关闭弹骨与物理碰撞。100 为基准，超过 100 增强动作带动的摆动，保持原有角度上限。"><span>物理强度</span><input id="lv-spring" type="range" min="0" max="150" step="1" value="125" /><b id="lv-spring-v">125</b></label>
+<label class="opt" title="物理地面碰撞：把「毛发/鳍垂到地下」的骨骼抬回地面。默认关闭 —— 游戏自己不做这一步，有些动作的毛发本来就该陷地，硬抬会撑离地面。需要展示不穿地时再勾。"><input id="lv-spring-ground" type="checkbox" /> 物理地面碰撞</label>
+<label class="opt" title="毛发地面钳制（顶点着色器）：把毛发网格的顶点世界 Y 钳到地面以上。默认关闭 —— 游戏不做，某些动作毛发该垂到地下，硬抬会变怪。需要展示不穿地时再勾。"><input id="lv-hair-clamp" type="checkbox" /> 毛发地面钳制</label>
+            <label class="lv" title="normalTexture.scale，glTF 标准值是 1.0"><span>法线强度</span><input id="lv-normal" type="range" min="0" max="2.5" step="0.05" value="1" /><b id="lv-normal-v">1.00</b></label>
+<label class="lv" title="地面平面的透明度（0 = 完全隐藏）。调低/调没便于观察脚是否穿地或悬空"><span>地面透明度</span><input id="lv-ground-alpha" type="range" min="0" max="100" step="1" value="50" /><b id="lv-ground-alpha-v">50%</b></label>
+<div class="row" style="margin-top:4px"><button id="btn-terrain" type="button" title="生成/移除程序化起伏地形（A5 射线测试）：脚按地形高度采样、斜坡上脚掌贴合坡面。再点一次恢复平地">生成起伏地形</button></div>
+<label class="lv" title="地形起伏幅度（米，0 = 平地）。生成的起伏幅度 = 该值（叠加三层噪声）"><span>地形幅度</span><input id="lv-terrain-amp" type="range" min="0" max="1.5" step="0.05" value="0.4" /><b id="lv-terrain-amp-v">0.40m</b></label>
+<label class="lv" title="地形颜色（生成/重建地形时生效，已生成时改色实时生效）"><span>地形颜色</span><input id="lv-terrain-color" type="color" value="#4a5568" /></label>
+<label class="lv lv-cb" title="显示/隐藏工坊的网格线（GridHelper，8×8 等距网）"><input id="lv-grid" type="checkbox" checked /><span>显示网格线</span></label>
+<label class="lv" title="地形噪声频率（越大起伏越碎、越小越平缓）"><span>地形频率</span><input id="lv-terrain-freq" type="range" min="0.1" max="1.5" step="0.05" value="0.5" /><b id="lv-terrain-freq-v">0.50</b></label>
+<label class="lv" title="地形平面尺寸（米，越大覆盖越广）"><span>地形尺寸</span><input id="lv-terrain-size" type="range" min="20" max="120" step="5" value="60" /><b id="lv-terrain-size-v">60m</b></label>
+<label class="lv" title="地形种子：点一次换一种起伏（已生成地形时自动重建）"><span>地形种子</span><button id="btn-terrain-seed" type="button">换种子 1</button></label>
+            <label class="lv" title="Wilds 的 ColorLayer（脏污/改色层）强度。0 = 只看 ALBD 原色，1 = 按 mdf2 的四层叠加"><span>脏污层</span><input id="lv-dirty" type="range" min="0" max="1" step="0.05" value="1" /><b id="lv-dirty-v">1.00</b></label>
+            <label class="lv" title="mrl3 fMetalic（与 RMT 贴图的 B 通道相乘）"><span>金属度</span><input id="lv-metal" type="range" min="0" max="1" step="0.05" value="1" /><b id="lv-metal-v">1.00</b></label>
+            <label class="lv" title="mrl3 fRoughness（与 RMT 贴图的 G 通道相乘）"><span>粗糙度</span><input id="lv-rough" type="range" min="0" max="1" step="0.05" value="1" /><b id="lv-rough-v">1.00</b></label>
+            <label class="lv" title="KHR_materials_transmission 的缩放。只作用于本来就写了透射的材质（转换时按 mrl3 fRefraction 判定）；模型里没有透射材质时这行是灰的"><span>透射</span><input id="lv-trans" type="range" min="0" max="1.5" step="0.05" value="1" /><b id="lv-trans-v">1.00</b></label>
+            <label class="lv" title="高斯低通 σ（毫秒）。预览模型的动画是**未平滑**烘焙的，这里实时压平「走到关键帧附近慢半拍再猛冲」；导出时这个值会原样传给 convert.py 的 --anim-smooth-ms"><span>动画平滑</span><input id="lv-smooth" type="range" min="0" max="250" step="10" value="0" /><b id="lv-smooth-v">0ms</b></label>
+            <label class="lv lv-cb"><input id="lv-double" type="checkbox" checked /><span>双面渲染</span></label>
+            <label class="lv lv-cb" title="腿部 IK 总开关。默认关闭：先看原始动画；需要贴地/锁脚时再手动启用（不同模型根骨位置不同，启用前请确认脚底与地面）。"><input id="lv-ik-enable" type="checkbox" /><span>启用腿部 IK</span></label>
+            <label class="lv" title="IK 目标高度偏移（厘米）：负值把脚压向地面、正值抬起。脚底贴地闭环开启时会自动把脚底压到地面，这里保持 0 即可；只有关掉闭环时才需要手动凑偏移（082 旧实测约 -24cm）"><span>IK 贴地偏移</span><input id="lv-ik-offset" type="range" min="-40" max="40" step="1" value="0" /><b id="lv-ik-offset-v">0cm</b></label>
+<label class="lv lv-cb" title="开：四只脚都压到贴地高度（修正 mot 里没伸开的腿、消除浮空/侧倾，代价是抬脚动作被压平）；关：只把陷进地面的脚抬回来"><input id="lv-ik-lock" type="checkbox" checked /><span>腿部 IK 钉地</span></label>
+<label class="lv lv-cb" title="开：脚底贴地闭环（P0-1，2026-11-19）。IK 反馈对象从「脚踝」换成「脚底蒙皮最低点」，只调脚踝目标高度、不动脚掌朝向；把脚底压到地面（误差 ±2cm）。082/150/156 实测三模型脚底都贴地"><input id="lv-ik-footfix" type="checkbox" /><span>脚底贴地闭环</span></label>
+<label class="lv" title="脚底闭环收敛速率（每秒）：越大跟得越快、越小越稳。默认 20（每帧用掉 33% 误差）；150 实测 8 时会偶发瞬态穿地"><span>脚底修正速率</span><input id="lv-ik-footrate" type="range" min="2" max="30" step="1" value="20" /><b id="lv-ik-footrate-v">20</b></label>
+<label class="lv lv-cb" title="开：钉地时把「脚底法线相对世界竖直方向的绝对倾角」渐进夹回（对应游戏 FootPitchLimit / FootRollLimit），让脚掌放平、后踵不翘；保留脚尖随身体转向（yaw）。只在钉地且着地时生效"><input id="lv-ik-rotlimit" type="checkbox" checked /><span>脚掌水平限幅</span></label>
+<label class="lv" title="脚底倾角限幅（度）：越小脚掌越平。默认 5°（082 待机实测脚掌倾角从 25~29° 压到 6~7°，脚底仍贴地）；150 蹄型脚 5~10° 均通过，若出现瞬态穿地可调到 8~10°"><span>脚限幅角</span><input id="lv-ik-rotdeg" type="range" min="3" max="60" step="1" value="5" /><b id="lv-ik-rotdeg-v">5°</b></label>
+<label class="lv" title="前腿脚底倾角限幅（度）：-1 = 用上面的全局值；前腿链短，可单独放宽/收紧（对应游戏 IkLegSpine 的 Fore* 参数分组）"><span>前腿限幅</span><input id="lv-ik-foredeg" type="range" min="-1" max="60" step="1" value="-1" /><b id="lv-ik-foredeg-v">同全局</b></label>
+<label class="lv" title="后腿脚底倾角限幅（度）：-1 = 用上面的全局值；蹄型/长脚模型的后腿可单独放宽（对应游戏 IkLegSpine 的 Back* 参数分组）"><span>后腿限幅</span><input id="lv-ik-hinddeg" type="range" min="-1" max="60" step="1" value="-1" /><b id="lv-ik-hinddeg-v">同全局</b></label>
+<label class="lv" title="锁脚时额外锁的旋转轴（对应游戏 FootLockRotOption）：none=只锁位置；x=锁身体左右轴（俯仰）；y=锁竖直轴（脚尖转向）；z=锁身体前后轴（侧倾）。只在脚锁原位生效时起作用"><span>锁旋转轴</span><select id="lv-ik-lockrot"><option value="none" selected>无（只锁位置）</option><option value="x">X 俯仰</option><option value="y">Y 朝向</option><option value="z">Z 侧倾</option></select></label>
+<label class="lv lv-cb" title="旧方案（已禁用）：把脚掌世界朝向强制对齐世界竖直，会直接扭转脚掌、并让脚底大幅下沉（问题修复记录第七轮实测脚底从 -0.12 变 -0.40）。现在由「脚掌水平限幅 + 脚底贴地闭环」取代，请勿勾选"><input id="lv-ik-align" type="checkbox" disabled /><span>脚掌贴地（旧，已禁用）</span></label>
+<label class="lv lv-cb" title="开：锁脚也锁前腿（四足都固定水平位置）；关：只锁后腿（前腿锁 X/Z 容易拧肩/肘）"><input id="lv-ik-lockall" type="checkbox" /><span>四足锁脚</span></label>
+<label class="lv lv-cb" title="开：脚趾两点接触（2026-11-25 新功能，默认关）。用趾尖（toe）和脚跟（heel）两点的高度差给脚掌一个俯仰修正，让两点都贴地；关：脚掌整体平行地面（只有一处贴地）。⚠ 新功能，需实机验证"><input id="lv-ik-toecontact" type="checkbox" /><span>脚趾两点接触</span></label>
+            <label class="lv lv-cb" title="开：钉地时把脚的水平位置也锁住。待机动作本该四足原地不动（游戏靠 IK foot lock），不锁时脚会随身体摆动漂移 0.2~0.4m；动作类建议关（脚要移动）"><input id="lv-ik-footlock" type="checkbox" /><span>脚锁原位（待机用）</span></label>
+            </details>
+            <details class="lv-sec">
+              <summary>部件显示</summary>
+              <div class="live-sec-hd">
+                <span id="lv-parts-note" class="live-note">按游戏数据 visibleCondition 分组</span>
+                <button id="lv-break" type="button" title="显示/隐藏 viscon >=200 的损伤、破坏部位（Mat_damage / PB / PartsBreak）。100~199 是正常细节补片（如翅膀补片），始终显示">破坏部位: 正常</button>
+              </div>
+              <div id="lv-parts"></div>
+              <button id="lv-blink" type="button" title="临时显示眼皮 0.15 秒（验证眼皮部件是否正常）">眨眼预览</button>
+            </details>
+          </details>
+        </div>
+        <footer>
+          <select id="anim-pick" title="切换模型自带的动画" style="max-width:150px"><option value="">（无动画）</option></select>
+        <button id="btn-play" disabled>播放</button>
+          <button id="btn-loop" class="active">循环:开</button>
+          <span>速度</span>
+          <input id="speed" type="range" min="0.1" max="2" step="0.05" value="1" disabled />
+          <span id="speed-label">1.00x</span>
+          <span class="grow"></span>
+          <span class="hint" id="sel-info"></span>
+          <input id="rename" placeholder="自定义名字（选中动作后输入）" disabled />
+          <button id="btn-clear-name" disabled>清除命名</button>
+          <span class="hint" id="names-status" role="status"></span>
+          <button id="btn-retry-names" type="button" hidden>重试命名</button>
+          <span id="progress">0.0s</span>
+        </footer>
+      </section>
+    </main>
+    <script type="module" src="/src/motion.ts"></script>
+
+    <div id="browse-modal" hidden>
+      <div class="bm-box">
+        <div class="bm-head">
+          <span id="bm-title" class="bm-title">选择原模型文件夹</span>
+          <span id="bm-hint" class="hint">单击进入子目录；路径可直接粘贴后回车</span>
+        </div>
+        <div class="bm-bar">
+          <button id="bm-up" type="button" title="上一级">↑ 上级</button>
+          <select id="bm-jump" title="跳转到盘符或常用位置"></select>
+          <input id="bm-path" spellcheck="false" autocomplete="off"
+                 placeholder="直接粘贴或输入路径后回车" />
+          <button id="bm-newdir" type="button" title="在当前目录下新建文件夹">新建</button>
+        </div>
+        <div id="bm-list" class="bm-list"></div>
+        <div class="bm-foot">
+          <button id="bm-cancel" type="button">取消</button>
+          <span class="grow"></span>
+          <button id="bm-pick" class="primary" type="button">用这个目录</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="cv-name-modal" hidden>
+      <div class="bm-box" style="width:min(640px,92vw);max-height:84vh">
+        <div class="bm-head">
+          <span id="cv-dlg-title" class="bm-title">转换为 GLB</span>
+          <span id="cv-dlg-sub" class="hint"></span>
+        </div>
+        <div style="padding:12px;display:flex;flex-direction:column;gap:8px;min-height:0;overflow:auto">
+          <div class="convert-row">
+            <span class="cv-label">文件名</span>
+            <input id="cv-name-input" spellcheck="false" autocomplete="off" placeholder="例如 em0002_50" style="flex:1" />
+          </div>
+          <span class="hint">保存到「模型」目录；扩展名 .glb 会自动补上，物理模型另存为 &lt;名称&gt;_物理.glb</span>
+          <div class="convert-row" style="gap:6px">
+            <span class="cv-label">动作</span>
+            <button id="cv-act-all" type="button" class="ghost">全选</button>
+            <button id="cv-act-none" type="button" class="ghost">清空</button>
+            <span id="cv-act-count" class="hint"></span>
+          </div>
+          <div id="cv-act-list" class="cv-mot-list" style="max-height:240px"></div>
+          <span id="cv-name-err" class="hint" style="color:#ff7b7b;min-height:16px"></span>
+        </div>
+        <div class="bm-foot">
+          <button id="cv-name-cancel" type="button">取消</button>
+          <span class="grow"></span>
+          <button id="cv-name-ok" class="primary" type="button">开始转换</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="settings-modal" hidden>
+      <div class="bm-box" style="width:min(560px,92vw)">
+        <div class="bm-head">
+          <span class="bm-title">程序设置</span>
+          <span class="hint">MH-studio</span>
+        </div>
+        <div style="padding:14px;display:flex;flex-direction:column;gap:12px">
+          <div>
+            <div class="hint" style="margin-bottom:3px">项目仓库</div>
+            <a id="settings-repo" href="https://github.com/OLYJNO/MH-studio" target="_blank" rel="noopener noreferrer" style="color:var(--accent-2);word-break:break-all">https://github.com/OLYJNO/MH-studio</a>
+          </div>
+          <div>当前版本：<span id="settings-build" class="hint">读取中…</span></div>
+          <div class="convert-row" style="gap:8px;flex-wrap:wrap">
+            <button id="btn-check-update" type="button" class="primary">检查更新</button>
+            <span id="update-status" class="hint" role="status">点击检查 GitHub 发布</span>
+          </div>
+          <div id="update-releases" class="hint"></div>
+        </div>
+        <div class="bm-foot">
+          <span class="grow"></span>
+          <button id="btn-settings-close" type="button">关闭</button>
+        </div>
+      </div>
+    </div>
+  <script>
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var v = function (id) { var el = $(id); return el ? String(el.value || '').trim() : ''; };
+  var physicsResult = function (result) {
+    var p = result.physics;
+    if (!p) return '';
+    var skipped = p.unboundGroups.length;
+    return ' · ' + p.frameCount + ' 帧' + (skipped ? '，' + skipped + ' 组未绑定' : '');
+  };
+  var btn = $('btn-rise-convert');
+  if (!btn) return;
+  var partialButton = $('btn-rise-geometry');
+  var geometryPath = '';
+  var riseRunning = false;
+  var info = $('rise-info');
+  if (partialButton) partialButton.onclick = async function () {
+    if (!geometryPath) return;
+    var path = geometryPath;
+    var selection = window.studioBeginModelSelection();
+    try {
+      var shown = await window.studioPreviewSelection(path, selection, undefined, false);
+      if (!shown && path === geometryPath) info.textContent += ' · 仅几何预览不可用';
+    } catch (e) {
+      if (path === geometryPath) info.textContent += ' · 仅几何预览失败：' + e;
+    }
+  };
+  btn.onclick = async function () {
+    if (btn.disabled || riseRunning) return;
+    var mesh = v('rise-mesh');
+    if (!mesh) { alert('请填 mesh 路径'); return; }
+    var out = v('rise-out');
+    if (!out) {
+      alert('请选择输出 GLB 路径'); return;
+    }
+    var request = {
+      mesh: mesh, mdf: v('rise-mdf'), texRoot: v('rise-texroot'),
+      motlist: v('rise-motlist'), clip: parseInt(v('rise-clip') || '0', 10) || 0,
+      physics: v('rise-physics'), out: out, scale: parseFloat(v('rise-scale') || '1.0'), texSize: 512
+    };
+    geometryPath = '';
+    if (partialButton) partialButton.hidden = true;
+    riseRunning = true;
+    info.textContent = '转换中…';
+    try {
+      var selection = window.studioBeginModelSelection();
+      await window.studioGrantPath(mesh, 'read-file');
+      await window.studioGrantPath(request.mdf, 'read-file');
+      await window.studioGrantPath(request.texRoot, 'read-dir');
+      await window.studioGrantPath(request.motlist, 'read-file');
+      await window.studioGrantPath(request.physics, 'read-file');
+      await window.studioGrantPath(out, 'write-file');
+      var r = await fetch('/api/rise-convert', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(request)
+      });
+      var j = await r.json();
+      if (!j.ok && j.partial && j.path) {
+        geometryPath = j.path;
+        if (partialButton) partialButton.hidden = false;
+        info.textContent = '部分完成：' + j.error + '。已保留仅几何预览，可修正后再次转换。';
+        return;
+      }
+      if (!j.ok) { info.textContent = '失败：' + (j.error || '未知'); return; }
+      info.textContent = '完成：' + j.path + physicsResult(j);
+      await window.studioPreviewSelection(j.path, selection, j.physics?.name);
+    } catch (e) {
+      info.textContent = '错误：' + e;
+    } finally {
+      riseRunning = false;
+    }
+  };
+  var pv = $('btn-rise-preview');
+  if (pv) pv.onclick = function () {
+    var p = v('rise-out');
+    if (!p) { alert('请先填输出路径或转换一次'); return; }
+    $('cv-out').value = p;
+    $('btn-cv-preview').click();
+  };
+  var ci = $('btn-ctc-inspect');
+  if (ci) ci.onclick = async function () {
+    if (ci.disabled) return;
+    var ctc = v('ctc-file');
+    if (!ctc) { alert('请填 ctc 路径'); return; }
+    var info = $('ctc-info');
+    info.textContent = '解析中…';
+    try {
+      await window.studioGrantPath(ctc, 'read-file');
+      var r = await fetch('/api/ctc', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ctc: ctc }) });
+      var j = await r.json();
+      info.textContent = j.ok === false ? ('失败：' + (j.error || '')) :
+        ('链 ' + j.chainCount + ' / 骨骼 ' + j.boneCount + ' / ' + j.updateTicks + 's');
+    } catch (e) { info.textContent = '错误：' + e; }
+  };
+  var cb = $('btn-ctc-bake');
+  if (cb) cb.onclick = async function () {
+    if (cb.disabled) return;
+    var ctc = v('ctc-file');
+    var model = v('cv-out');
+    if (!ctc || !model) { alert('需要 ctc 和当前模型（输出 GLB 路径）'); return; }
+    var out = model.replace(/\.glb$/i, '_ctc.glb');
+    var info = $('ctc-info');
+    var clip = v('ctc-clip');
+    if (clip && clip !== 'static' && !/^\d+$/.test(clip)) {
+      info.textContent = '基础动作需为非负整数索引或 static';
+      return;
+    }
+    info.textContent = '烘焙中…';
+    try {
+      var selection = window.studioBeginModelSelection();
+      await window.studioGrantPath(ctc, 'read-file');
+      await window.studioGrantPath(model, 'read-file');
+      await window.studioGrantPath(out, 'write-file');
+      var r = await fetch('/api/ctc', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ctc: ctc, bake: true, model: model, out: out,
+          baseClip: clip === 'static' ? clip : clip ? Number(clip) : null }) });
+      var j = await r.json();
+      if (!j.ok) { info.textContent = '失败：' + (j.error || ''); return; }
+      info.textContent = '完成：' + j.path + physicsResult(j);
+      await window.studioPreviewSelection(j.path, selection, j.physics?.name);
+    } catch (e) { info.textContent = '错误：' + e; }
+  };
+})();
+</script>
+</body>
+</html>
