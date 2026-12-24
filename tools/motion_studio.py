@@ -1676,6 +1676,135 @@ def mhr_enemy_files(list_path, em, kinds=None, kind_filter="", variant=""):
     files = sorted(files)
     return {"ok": True, "em": em, "variant": variant, "count": len(files), "files": files}
 
+def _walk_asset_files(root):
+    out = []
+    try:
+        for base, dirs, files in os.walk(root):
+            dirs[:] = [d for d in dirs if _child_dir(os.path.join(base, d))]
+            for name in files:
+                out.append(os.path.join(base, name))
+    except OSError:
+        return []
+    return out
+
+
+def enemy_unpacked_state(gen, out, em, variant="", list_path=""):
+    """选中怪物后检查是否已解包，返回可直接用于转换 GLB 的源路径。"""
+    gen = str(gen or "").strip().lower()
+    em = str(em or "").strip().lower()
+    variant = str(variant or "00").strip() or "00"
+    if gen not in ("mhw", "mhr", "mhws"):
+        return {"ok": False, "error": "未知的 gen"}
+    if not em:
+        return {"ok": False, "error": "缺少怪物编号"}
+    if not out or not os.path.isdir(out):
+        return {"ok": True, "gen": gen, "unpacked": False, "reason": "解包目录不存在"}
+    try:
+        if gen == "mhw":
+            if mhw_chunk is None:
+                return {"ok": False, "error": "MHW chunk 服务不可用"}
+            base = Path(mhw_chunk.resolve_extract_root(out)).resolve()
+            mods = []
+            for kind in ("em", "ec"):
+                folder = base / kind / em / variant
+                if folder.is_dir():
+                    mods.extend(p for p in _walk_asset_files(str(folder))
+                                if p.lower().endswith(".mod3"))
+            if not mods:
+                return {"ok": True, "gen": gen, "unpacked": False,
+                        "reason": "解包目录里没有该怪物的 .mod3"}
+            mesh = mhw_chunk.pick_model(mods)
+            return {"ok": True, "gen": gen, "unpacked": True,
+                    "meshPath": mesh, "mod3": mesh,
+                    "dir": os.path.dirname(mesh), "extractRoot": str(base)}
+
+        stm = Path(_pak_extract_root(out)).resolve()
+        if gen == "mhr":
+            files = []
+            for group in ("enemy", "environmentCreature"):
+                folder = stm / group / em
+                if folder.is_dir():
+                    files.extend(_walk_asset_files(str(folder)))
+            if not files:
+                return {"ok": True, "gen": gen, "unpacked": False,
+                        "reason": "解包目录里没有该怪物的文件"}
+            v = variant.lower()
+            tagged = [(p, p.replace("\\", "/").lower()) for p in files]
+
+            def in_var(n):
+                return ("/%s/" % v) in n or ("_%s." % v) in os.path.basename(n)
+
+            meshes = [p for p, n in tagged
+                      if ".mesh." in os.path.basename(n) and in_var(n)]
+            mesh = _pick_mhr_model(meshes) if meshes else ""
+            if not mesh:
+                return {"ok": True, "gen": gen, "unpacked": False,
+                        "reason": "没有目标变体的模型文件"}
+
+            def pick(suffix, prefer_name):
+                cand = [(p, n) for p, n in tagged
+                        if suffix in os.path.basename(n) and in_var(n)]
+                if not cand:
+                    return ""
+
+                def score(pair):
+                    _p, norm = pair
+                    base = os.path.basename(norm)
+                    return (
+                        0 if prefer_name(base) else 1,
+                        1 if "_tail" in base else 0,
+                        0 if "/mod/" in norm else 1,
+                        len(norm),
+                    )
+
+                cand.sort(key=score)
+                return cand[0][0]
+
+            mdf = pick(".mdf2.", lambda b: b.startswith("%s_%s.mdf2." % (em, v)))
+            motlist = pick(".motlist.", lambda b: b.startswith("%s_%s_00.motlist." % (em, v)))
+            chain = pick(".chain.", lambda b: b.startswith("%s_%s.chain." % (em, v)))
+            tex_root = str(stm)
+            if stm.name.lower() == "stm" and stm.parent.name.lower() == "natives":
+                tex_root = str(stm.parent.parent)
+            return {"ok": True, "gen": gen, "unpacked": True,
+                    "meshPath": mesh, "mdfPath": mdf, "motlistPath": motlist,
+                    "physics": chain, "chainPath": chain, "texRoot": tex_root,
+                    "extractRoot": str(stm)}
+
+        lp = str(list_path or "").strip() or _cfg_gen_list("mhws")
+        if not lp:
+            return {"ok": True, "gen": gen, "unpacked": False, "reason": "缺少路径清单"}
+        got = enemy_files(lp, em, ["mesh"], variant=variant)
+        if not got.get("ok"):
+            return {"ok": True, "gen": gen, "unpacked": False,
+                    "reason": got.get("error") or "读取路径清单失败"}
+        hits = []
+        for asset in got.get("files") or []:
+            rel = asset[len("natives/STM/"):] if asset.lower().startswith("natives/stm/") else asset
+            p = stm / rel
+            if not p.is_file():
+                continue
+            m = re.search(r"Character[\\/](ch\d{2,3})[\\/](\d{3})[\\/](\d{4})[\\/]", str(p), re.I)
+            if not m:
+                continue
+            norm = str(p).replace("\\", "/").lower()
+            hits.append((p, m.group(1).lower(), m.group(2), m.group(3), norm))
+        if not hits:
+            return {"ok": True, "gen": gen, "unpacked": False,
+                    "reason": "解包目录里没有该怪物的角色网格"}
+        hits.sort(key=lambda t: (
+            0 if "/streaming/" not in t[4] else 1,
+            1 if "_tail" in os.path.basename(t[4]) else 0,
+            len(t[4]),
+        ))
+        mesh, char, cid, subdir, _ = hits[0]
+        return {"ok": True, "gen": gen, "unpacked": True,
+                "meshPath": str(mesh), "char": char, "cid": cid, "subdir": subdir,
+                "extractRoot": str(stm)}
+    except (OSError, ValueError) as exc:
+        return {"ok": False, "error": str(exc)}
+
+
 def _pick_mhr_model(paths):
     meshes = [p for p in paths if ".mesh." in str(p).lower()]
     if not meshes:
@@ -2441,6 +2570,13 @@ class Handler(WorkshopRequest, http.server.BaseHTTPRequestHandler):
                 return self._send(400, {"ok": False, "error": "未知的 gen"})
             return self._send(200, _unpack_find(gen, (qs.get("dir") or [""])[0],
                                                 (qs.get("path") or [""])[0]))
+        if path == "/api/unpack/enemy-state":
+            gen = (qs.get("gen") or [""])[0].strip().lower()
+            if gen not in ("mhw", "mhr", "mhws"):
+                return self._send(400, {"ok": False, "error": "未知的 gen"})
+            return self._send(200, enemy_unpacked_state(
+                gen, (qs.get("dir") or [""])[0], (qs.get("em") or [""])[0],
+                (qs.get("variant") or [""])[0]))
         if path == "/api/unpack/enemies":
             gen = (qs.get("gen") or [""])[0].strip().lower()
             if gen not in ("mhw", "mhr", "mhws"):

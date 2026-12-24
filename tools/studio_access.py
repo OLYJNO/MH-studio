@@ -156,7 +156,7 @@ HEAVY_ROUTES = {
     "/api/enemy-extract", "/api/convert-ch90", "/api/audio-extract", "/api/ctc",
     "/api/rise-convert", "/api/concat-anim", "/api/export-anim",
     "/api/unpack/scan", "/api/unpack/find", "/api/unpack/enemies", "/api/unpack/enemy-files",
-    "/api/unpack/extract", "/api/unpack/enemy-extract",
+    "/api/unpack/enemy-state", "/api/unpack/extract", "/api/unpack/enemy-extract",
 }
 GET_SCOPES = {
     "/api/file": {"path": "read-file"}, "/api/glb-info": {"path": "read-file"},
@@ -173,6 +173,7 @@ GET_SCOPES = {
     "/api/unpack/find": {"dir": "read-dir"},
     "/api/unpack/enemies": {"dir": "read-dir", "list": "read-file"},
     "/api/unpack/enemy-files": {"dir": "read-dir", "list": "read-file"},
+    "/api/unpack/enemy-state": {"dir": "read-dir"},
     **{f"/api/{route}": {"list": "read-file"} for route in ("audio-banks", "enemies", "enemy-files")},
 }
 POST_SCOPES = {

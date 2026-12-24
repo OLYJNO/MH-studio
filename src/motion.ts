@@ -883,6 +883,8 @@ function setCameraFov(value: number): void {
   if (slider && Number(slider.value) !== rounded) slider.value = String(rounded)
   const out = document.getElementById('cam-fov-v')
   if (out) out.textContent = `${rounded}°`
+  const foldOut = document.getElementById('cam-fold-v')
+  if (foldOut) foldOut.textContent = `${rounded}°`
 }
 
 function resetCameraFov(): void {
@@ -894,6 +896,21 @@ function bindCameraControls(): void {
   fov?.addEventListener('input', () => setCameraFov(Number(fov.value)))
   document.getElementById('btn-cam-reset')?.addEventListener('click', () => resetCameraPosition())
   document.getElementById('btn-fov-reset')?.addEventListener('click', () => resetCameraFov())
+  const foldBtn = document.getElementById('btn-cam-fold') as HTMLButtonElement | null
+  const panel = document.getElementById('cam-controls')
+  const body = document.getElementById('cam-controls-body')
+  const setFolded = (folded: boolean): void => {
+    if (body) body.hidden = folded
+    panel?.classList.toggle('collapsed', folded)
+    if (foldBtn) {
+      foldBtn.setAttribute('aria-expanded', folded ? 'false' : 'true')
+      foldBtn.title = folded ? '展开焦距与相机重置设置' : '收起焦距与相机重置设置'
+      const arrow = foldBtn.querySelector('.cam-fold-arrow')
+      if (arrow) arrow.textContent = folded ? '▾' : '▴'
+    }
+  }
+  foldBtn?.addEventListener('click', () => setFolded(!(body ? body.hidden : false)))
+  setFolded(true)
   setCameraFov(camera ? camera.fov : CAM_DEFAULT_FOV)
 }
 
@@ -2741,19 +2758,44 @@ function bootstrap(): void {
   initScene(viewport)
   bindIkControls()
 
+  // ---------------- 左侧动作列表折叠 ----------------
+  const mainEl = document.querySelector('main') as HTMLElement | null
+  let asideCollapsed = false
+  let asideBeforeFullscreen: boolean | null = null
+  const setAsideCollapsed = (collapsed: boolean): void => {
+    asideCollapsed = collapsed
+    mainEl?.classList.toggle('aside-collapsed', collapsed)
+    window.dispatchEvent(new Event('resize'))
+  }
+  document.getElementById('btn-aside-collapse')?.addEventListener('click', () => setAsideCollapsed(true))
+  document.getElementById('btn-aside-expand')?.addEventListener('click', () => setAsideCollapsed(false))
+
   // ---------------- 全屏预览 ----------------
   {
     const btn = document.getElementById('btn-fullscreen') as HTMLButtonElement | null
     const root = document.documentElement
     let nativeFullscreen = false
+    let wasFullscreen = false
     const isBrowserFullscreen = (): boolean => document.fullscreenElement === root
     const nativeApi = (): { toggle_fullscreen?: () => Promise<{ ok?: boolean; fullscreen?: boolean; error?: string }> } | undefined =>
       (window as unknown as {
         pywebview?: { api?: { toggle_fullscreen?: () => Promise<{ ok?: boolean; fullscreen?: boolean; error?: string }> } }
       }).pywebview?.api
     const syncFullscreenUi = (): void => {
-      if (!btn) return
       const on = isBrowserFullscreen() || nativeFullscreen
+      if (on !== wasFullscreen) {
+        wasFullscreen = on
+        if (on) {
+          // 进入全屏时默认折叠左侧动作列表，退出时恢复进入前的状态
+          asideBeforeFullscreen = asideCollapsed
+          setAsideCollapsed(true)
+        } else {
+          const restore = asideBeforeFullscreen
+          asideBeforeFullscreen = null
+          setAsideCollapsed(restore === true)
+        }
+      }
+      if (!btn) return
       btn.textContent = on ? '退出全屏' : '全屏预览'
       btn.classList.toggle('on', on)
       btn.title = on ? '退出全屏预览' : '切换全屏预览（Esc 退出全屏）'
@@ -4208,6 +4250,104 @@ function bootstrap(): void {
     btnConvertCh90.title = state === 'blocked' ? reason : ''
   }
 
+  async function refreshMhwsConvertState(): Promise<void> {
+    if (!convertCid) {
+      const reason =
+        '无法转换为 GLB：提取到的不是 Art/Model/Character/ch<类别>/<编号>/<变体>/ 下的角色主模型' +
+        '（可能是 VFX 网格或未分配角色的模型）'
+      setConvertCh90ButtonState('blocked', reason)
+      if (enemyLog) enemyLog.textContent += `\n${reason}`
+      return
+    }
+    setConvertCh90ButtonState('checking')
+    try {
+      const stateQs =
+        `char=${encodeURIComponent(convertChar)}&id=${encodeURIComponent(convertCid)}&subdir=${encodeURIComponent(convertSubdir)}` +
+        `&em=${encodeURIComponent(convertEm)}&variant=${encodeURIComponent(convertVariant)}` +
+        `&dir=${encodeURIComponent(convertExtractDir)}`
+      const st = await (await fetch(abs(`api/convert-state?${stateQs}`),
+        { cache: 'no-store' })).json() as Record<string, unknown>
+      if (st.ok && (st.ready || st.canPrep)) {
+        setConvertCh90ButtonState(st.ready ? 'ready' : 'prep')
+        if (enemyLog) {
+          enemyLog.textContent += st.ready
+            ? `\n前置齐全，可直接转换`
+            : `\n可直接转换（首次会先自动生成材质与贴图，较慢）`
+        }
+      } else {
+        const missing = Array.isArray(st.missing) ? (st.missing as string[]).join('、') : ''
+        let reason = String(st.error || missing || '缺少前置文件')
+        if (st.ok === false) reason = `检查转换条件失败：${reason}`
+        else {
+          reason = `还不能转换为 GLB：${reason}`
+          if (!st.canPrep) reason += '（且缺少可自动准备的 mdf2 或贴图）'
+        }
+        setConvertCh90ButtonState('blocked', reason)
+        if (enemyLog) enemyLog.textContent += `\n${reason}`
+      }
+    } catch (e) {
+      const reason = `检查转换条件失败：${e instanceof Error ? e.message : String(e)}`
+      setConvertCh90ButtonState('blocked', reason)
+      if (enemyLog) enemyLog.textContent += `\n${reason}`
+    }
+  }
+
+  let mhwsPickToken = 0
+
+  async function applyMhwsSelection(row: Record<string, unknown>, token: number): Promise<void> {
+    const em = String(row.em || '')
+    const variant = String(row.variant || '00')
+    const out = pathExtract?.value.trim() || ''
+    const label = `${em}${variant !== '00' ? ' · ' + variant : ''}`
+    convertChar = 'ch90'
+    convertCid = ''
+    convertExtractDir = ''
+    convertSubdir = '0000'
+    convertEm = ''
+    convertVariant = ''
+    convertDefaultName = ''
+    setConvertCh90ButtonState('hidden')
+    if (!em || !out) {
+      if (enemyLog) enemyLog.textContent = !out
+        ? '先在「目录设置」里填解包目录'
+        : `${label}：缺少怪物编号`
+      return
+    }
+    try {
+      await grantPath(out, 'read-dir')
+    } catch {
+      if (token === mhwsPickToken && enemyLog) {
+        enemyLog.textContent = `${label}：未解包，点「解包选中怪物」开始解包`
+      }
+      return
+    }
+    if (enemyLog) enemyLog.textContent = `${label}：检查是否已解包…`
+    try {
+      const qs = `gen=mhws&dir=${encodeURIComponent(out)}` +
+        `&em=${encodeURIComponent(em)}&variant=${encodeURIComponent(variant)}`
+      const st = await (await fetch(abs(`api/unpack/enemy-state?${qs}`),
+        { cache: 'no-store' })).json() as Record<string, unknown>
+      if (token !== mhwsPickToken) return
+      if (!st?.unpacked) {
+        if (enemyLog) enemyLog.textContent = `${label}：未解包，点「解包选中怪物」开始解包`
+        return
+      }
+      const meshPath = String(st.meshPath || '')
+      convertChar = String(st.char || 'ch90') || 'ch90'
+      convertCid = String(st.cid || '')
+      convertSubdir = String(st.subdir || '0000') || '0000'
+      convertExtractDir = out
+      convertEm = em
+      convertVariant = variant
+      convertDefaultName = String(row.defaultName || '') || defaultMonsterName(em, variant)
+      if (enemyLog) enemyLog.textContent = `已解包：${meshPath}\n已切换到转换 GLB 源路径，可直接转换`
+      await refreshMhwsConvertState()
+    } catch (e) {
+      if (token !== mhwsPickToken) return
+      if (enemyLog) enemyLog.textContent = `${label}：检查解包状态失败：${e}`
+    }
+  }
+
   const enemySpecies = document.getElementById('enemy-species') as HTMLSelectElement | null
 
   function fillSpecies(): void {
@@ -4310,6 +4450,18 @@ function bootstrap(): void {
 
   enemySearch?.addEventListener('input', renderEnemies)
   enemySpecies?.addEventListener('change', renderEnemies)
+  enemyGrid?.addEventListener('change', (e) => {
+    const target = e.target as HTMLInputElement | null
+    if (!target || !target.classList.contains('enemy-pick') || !target.checked) return
+    // 单选：显式取消其他选中项，避免浏览器/重渲染导致残留多选
+    enemyGrid.querySelectorAll<HTMLInputElement>('input.enemy-pick').forEach((el) => {
+      if (el !== target) el.checked = false
+    })
+    const row = enemyRows.find((x) => String(x.id || x.em || '') === target.value)
+    if (!row) return
+    const token = ++mhwsPickToken
+    void applyMhwsSelection(row, token)
+  })
 
   function enemyKinds(): string[] {
     const arr: string[] = []
@@ -4395,6 +4547,7 @@ function bootstrap(): void {
     convertEm = ''
     convertVariant = ''
     convertDefaultName = ''
+    ++mhwsPickToken
     setConvertCh90ButtonState('hidden')
     const bar = document.getElementById('enemy-progress') as HTMLProgressElement | null
     const barText = document.getElementById('enemy-progress-text')
@@ -4463,45 +4616,7 @@ function bootstrap(): void {
       convertEm = pidEm || String(row?.em || '')
       convertVariant = pidVariant || String(row?.variant || '00')
       convertDefaultName = String(row?.defaultName || '') || defaultMonsterName(convertEm, convertVariant)
-      if (convertCid) {
-        setConvertCh90ButtonState('checking')
-        try {
-          const stateQs =
-            `char=${encodeURIComponent(convertChar)}&id=${convertCid}&subdir=${encodeURIComponent(convertSubdir)}` +
-            `&em=${encodeURIComponent(convertEm)}&variant=${encodeURIComponent(convertVariant)}` +
-            `&dir=${encodeURIComponent(convertExtractDir)}`
-          const st = await (await fetch(abs(`api/convert-state?${stateQs}`),
-            { cache: 'no-store' })).json() as Record<string, unknown>
-          if (st.ok && (st.ready || st.canPrep)) {
-            setConvertCh90ButtonState(st.ready ? 'ready' : 'prep')
-            if (enemyLog) {
-              enemyLog.textContent += st.ready
-                ? `\n前置齐全，可直接转换`
-                : `\n可直接转换（首次会先自动生成材质与贴图，较慢）`
-            }
-          } else {
-            const missing = Array.isArray(st.missing) ? (st.missing as string[]).join('、') : ''
-            let reason = String(st.error || missing || '缺少前置文件')
-            if (st.ok === false) reason = `检查转换条件失败：${reason}`
-            else {
-              reason = `还不能转换为 GLB：${reason}`
-              if (!st.canPrep) reason += '（且缺少可自动准备的 mdf2 或贴图）'
-            }
-            setConvertCh90ButtonState('blocked', reason)
-            if (enemyLog) enemyLog.textContent += `\n${reason}`
-          }
-        } catch (e) {
-          const reason = `检查转换条件失败：${e instanceof Error ? e.message : String(e)}`
-          setConvertCh90ButtonState('blocked', reason)
-          if (enemyLog) enemyLog.textContent += `\n${reason}`
-        }
-      } else {
-        const reason =
-          '无法转换为 GLB：提取到的不是 Art/Model/Character/ch<类别>/<编号>/<变体>/ 下的角色主模型' +
-          '（可能是 VFX 网格或未分配角色的模型）'
-        setConvertCh90ButtonState('blocked', reason)
-        if (enemyLog) enemyLog.textContent += `\n${reason}`
-      }
+      await refreshMhwsConvertState()
       setStatus('怪物解包完成')
     } else {
       setConvertCh90ButtonState('hidden')
@@ -4924,12 +5039,98 @@ function bootstrap(): void {
   function setupUnpackGen(cfg: UnpackGen): void {
     let rows: Array<Record<string, unknown>> = []
     let convertJob: ConvertJob | null = null
+    let stateToken = 0
     cfg.convertBtn?.addEventListener('click', () => {
       if (convertJob) void openConvertDialog(convertJob)
     })
     const queryBase = (extra: Record<string, string>): string =>
       Object.entries(extra).filter(([, v]) => v)
         .map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join('&')
+
+    async function applyUnpackedState(rowId: string, token: number): Promise<void> {
+      convertJob = null
+      if (cfg.convertBtn) cfg.convertBtn.hidden = true
+      const row = rows.find((e) => String(e.id || e.em || '') === rowId)
+      const [rawEm = '', rawVariant = ''] = rowId.split(':')
+      const em = String(row?.em || rawEm)
+      const variant = String(row?.variant || rawVariant || '00')
+      const out = cfg.extract?.value.trim() || ''
+      const label = `${em}${variant && variant !== '00' ? ' · ' + variant : ''}`
+      if (!em) return
+      if (!out) {
+        if (cfg.enemyLog) cfg.enemyLog.textContent = '先在「目录设置」里填解包目录'
+        return
+      }
+      let dirExists = true
+      try {
+        await grantPath(out, 'read-dir')
+      } catch {
+        dirExists = false
+      }
+      if (token !== stateToken) return
+      if (!dirExists) {
+        if (cfg.enemyLog) cfg.enemyLog.textContent = `${label}：未解包，点「解包选中怪物」开始解包`
+        return
+      }
+      if (cfg.enemyLog) cfg.enemyLog.textContent = `${label}：检查是否已解包…`
+      try {
+        const qs = queryBase({ gen: cfg.gen, dir: out, em, variant })
+        const st = await (await fetch(abs(`api/unpack/enemy-state?${qs}`),
+          { cache: 'no-store' })).json() as Record<string, unknown>
+        if (token !== stateToken) return
+        if (!st?.unpacked) {
+          if (cfg.enemyLog) cfg.enemyLog.textContent = `${label}：未解包，点「解包选中怪物」开始解包`
+          return
+        }
+        const defaultName = String(row?.defaultName || '') || defaultMonsterName(em, variant)
+        if (cfg.gen === 'mhw') {
+          const mod3 = String(st.mod3 || st.meshPath || '')
+          const dir = String(st.dir || '') || mod3.replace(/[\\/][^\\/]*$/, '')
+          if (!mod3) return
+          const cvDirEl = document.getElementById('cv-dir') as HTMLInputElement | null
+          if (cvDirEl) cvDirEl.value = dir
+          setLastDir('cv-dir', dir)
+          await refreshMod3List()
+          if (token !== stateToken) return
+          if (cvMod3Pick) cvMod3Pick.value = mod3
+          convertJob = {
+            kind: 'mhw', mod3, dir, em, variant,
+            defaultName, button: cfg.convertBtn, logEl: cfg.enemyLog,
+          }
+          if (cfg.convertBtn) cfg.convertBtn.hidden = false
+          if (cfg.enemyLog) cfg.enemyLog.textContent = `已解包：${mod3}\n已切换到转换 GLB 源路径，可直接转换`
+        } else {
+          const mesh = String(st.meshPath || '')
+          if (!mesh) return
+          const mdf = String(st.mdfPath || '')
+          const motlist = String(st.motlistPath || '')
+          const physics = String(st.physics || st.chainPath || '')
+          const texRoot = String(st.texRoot || '')
+          const meshEl = document.getElementById('rise-mesh') as HTMLInputElement | null
+          if (meshEl) meshEl.value = mesh
+          const mdfEl = document.getElementById('rise-mdf') as HTMLInputElement | null
+          if (mdfEl) mdfEl.value = mdf
+          const motEl = document.getElementById('rise-motlist') as HTMLInputElement | null
+          if (motEl) motEl.value = motlist
+          const phyEl = document.getElementById('rise-physics') as HTMLInputElement | null
+          if (phyEl) phyEl.value = physics
+          const texRootEl = document.getElementById('rise-texroot') as HTMLInputElement | null
+          if (texRootEl) texRootEl.value = texRoot
+          motEl?.dispatchEvent(new Event('input'))
+          phyEl?.dispatchEvent(new Event('input'))
+          convertJob = {
+            kind: 'mhr', mesh, mdf, texRoot, physics, motlist,
+            em, variant, extractDir: out, motionDir: '',
+            defaultName, button: cfg.convertBtn, logEl: cfg.enemyLog,
+          }
+          if (cfg.convertBtn) cfg.convertBtn.hidden = false
+          if (cfg.enemyLog) cfg.enemyLog.textContent = `已解包：${mesh}\n已切换到转换 GLB 源路径，可直接转换`
+        }
+      } catch (e) {
+        if (token !== stateToken) return
+        if (cfg.enemyLog) cfg.enemyLog.textContent = `${label}：检查解包状态失败：${e}`
+      }
+    }
 
     async function scan(): Promise<void> {
       const game = cfg.game?.value.trim() || ''
@@ -5177,6 +5378,7 @@ function bootstrap(): void {
         if (cfg.enemyLog) cfg.enemyLog.textContent = '授权失败：' + String(e)
         return
       }
+      ++stateToken
       if (cfg.enemyExtractBtn) cfg.enemyExtractBtn.disabled = true
       let doneAll = 0
       let totalAll = 0
@@ -5296,6 +5498,17 @@ function bootstrap(): void {
       }
     }
     cfg.enemyExtractBtn?.addEventListener('click', () => void extractPicked())
+    cfg.enemyGrid?.addEventListener('change', (e) => {
+      const target = e.target as HTMLInputElement | null
+      if (!target || !target.classList.contains('enemy-pick') || !target.checked) return
+      // 单选：显式取消其他选中项，避免浏览器/重渲染导致残留多选
+      cfg.enemyGrid?.querySelectorAll<HTMLInputElement>('input.enemy-pick').forEach((el) => {
+        if (el !== target) el.checked = false
+      })
+      if (!target.value) return
+      const token = ++stateToken
+      void applyUnpackedState(target.value, token)
+    })
   }
 
   setupUnpackGen({

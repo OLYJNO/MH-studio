@@ -250,9 +250,9 @@
       }
       #cv-log[hidden] { display: none; }
 
-      main { flex: 1 1 auto; display: flex; min-height: 0; }
+      main { flex: 1 1 auto; display: flex; min-height: 0; position: relative; }
 
-      /* 左侧动作目录 */
+      /* 左侧动作目录：可折叠到侧边（全屏预览时默认折叠） */
       aside {
         flex: 0 0 320px;
         border-right: 1px solid var(--border);
@@ -261,6 +261,27 @@
         flex-direction: column;
         min-height: 0;
       }
+      .aside-head {
+        display: flex; align-items: center; justify-content: space-between; gap: 8px;
+        padding: 8px 8px 0 10px; font-size: 12px; color: var(--fg-dim);
+      }
+      #btn-aside-collapse {
+        padding: 2px 7px; font-size: 11px;
+        background: transparent; border: 1px solid var(--border); border-radius: 5px;
+        color: var(--fg-dim); cursor: pointer;
+      }
+      #btn-aside-collapse:hover { color: var(--fg); background: rgba(48, 52, 70, 0.9); }
+      #btn-aside-expand {
+        display: none;
+        position: absolute; left: 0; top: 10px; z-index: 6;
+        padding: 6px 4px; font-size: 11px; letter-spacing: 1px;
+        writing-mode: vertical-rl; text-orientation: mixed;
+        background: rgba(30, 32, 44, 0.92); border: 1px solid var(--border); border-left: none;
+        border-radius: 0 6px 6px 0; color: var(--fg); cursor: pointer;
+      }
+      #btn-aside-expand:hover { background: rgba(48, 52, 70, 0.95); }
+      main.aside-collapsed aside { display: none; }
+      main.aside-collapsed #btn-aside-expand { display: block; }
       #search {
         margin: 8px;
         background: var(--panel-2);
@@ -396,7 +417,7 @@
       .roam-key-row > span { color: var(--fg-dim); width: 38px; flex: 0 0 auto; }
       .roam-key-btn { flex: 1 1 auto; min-width: 0; padding: 4px 10px; text-align: center; }
       .roam-key-btn.capturing { border-color: var(--accent); color: var(--accent-2); }
-      /* 相机控制：焦距滑杆 + 重置相机位置 / 重置焦距 */
+      /* 相机控制：焦距设置默认折叠，点击标题展开/收起 */
       #cam-controls {
         position: absolute; right: 12px; top: 212px;
         width: 190px;
@@ -407,6 +428,16 @@
         border-radius: 6px;
         z-index: 2;
       }
+      #cam-controls.collapsed { width: auto; min-width: 112px; padding: 4px 8px; }
+      #cam-controls .cam-fold {
+        display: flex; align-items: center; gap: 6px; width: 100%;
+        padding: 1px 0; background: transparent; border: none;
+        color: var(--fg-dim); font-size: 11px; cursor: pointer; text-align: left;
+      }
+      #cam-controls .cam-fold b { margin-left: auto; color: var(--fg); font-weight: 500; }
+      #cam-controls .cam-fold .cam-fold-arrow { color: var(--fg-dim); font-size: 10px; flex: 0 0 auto; }
+      #cam-controls-body { display: flex; flex-direction: column; gap: 5px; }
+      #cam-controls-body[hidden] { display: none; }
       #cam-controls .cam-row { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--fg-dim); }
       #cam-controls .cam-row > span { flex: 0 0 auto; white-space: nowrap; }
       #cam-controls .cam-row input[type="range"] { flex: 1 1 auto; min-width: 0; width: auto; margin: 0; }
@@ -1096,10 +1127,15 @@
       </div>
     </div>
         <main>
-      <aside>
+      <aside id="motion-aside">
+        <div class="aside-head">
+          <span>动作列表</span>
+          <button id="btn-aside-collapse" type="button" title="把动作列表折叠到左侧边">⟨ 折叠</button>
+        </div>
         <input id="search" placeholder="搜索（名字 / set#序号）" />
         <div id="motion-list"></div>
       </aside>
+      <button id="btn-aside-expand" type="button" title="展开动作列表">动作列表 ▸</button>
       <section>
         <div id="viewport">
           <div id="empty-hint">点上方「打开模型…」或从「模型列表…」选一个 GLB；也可以在「模型转换」里点「预览模型」直接看单个 GLB</div>
@@ -1119,15 +1155,22 @@
           <button id="btn-reset" type="button" title="把模型恢复到刚加载时的朝向和位置（快捷键 R）">复位模型</button>
           <button id="btn-grid-toggle" type="button" title="显示或隐藏地面网格线（打开实时参数里的地面/地形区可看到同步复选框）">网格：开</button>
           <button id="btn-roam" type="button" title="摄像机漫游：WASD 水平移动、空格上升、Shift 下降（可在「程序设置」重映射按键）；点击切换漫游视角与原摄像机视角">漫游视角：关</button>
-          <div id="cam-controls">
-            <label class="cam-row" title="视角焦距（视场角 FOV）：数值越小视角越窄、看得越远；数值越大视角越广。默认 38°">
+          <div id="cam-controls" class="collapsed">
+            <button id="btn-cam-fold" type="button" title="点击展开焦距与相机重置设置" aria-expanded="false">
               <span>焦距</span>
-              <input id="cam-fov" type="range" min="12" max="100" step="1" value="38" />
-              <b id="cam-fov-v">38°</b>
-            </label>
-            <div class="cam-btns">
-              <button id="btn-cam-reset" type="button" title="把摄像机位置与朝向恢复为初始取景（不影响模型）">重置相机位置</button>
-              <button id="btn-fov-reset" type="button" title="把视角焦距恢复为默认 38°">重置焦距</button>
+              <b id="cam-fold-v">38°</b>
+              <span class="cam-fold-arrow">▾</span>
+            </button>
+            <div id="cam-controls-body" hidden>
+              <label class="cam-row" title="视角焦距（视场角 FOV）：数值越小视角越窄、看得越远；数值越大视角越广。默认 38°">
+                <span>焦距</span>
+                <input id="cam-fov" type="range" min="12" max="100" step="1" value="38" />
+                <b id="cam-fov-v">38°</b>
+              </label>
+              <div class="cam-btns">
+                <button id="btn-cam-reset" type="button" title="把摄像机位置与朝向恢复为初始取景（不影响模型）">重置相机位置</button>
+                <button id="btn-fov-reset" type="button" title="把视角焦距恢复为默认 38°">重置焦距</button>
+              </div>
             </div>
           </div>
           <div id="roam-hint" hidden></div>
