@@ -816,18 +816,35 @@ function smoothLevel(): number {
 // 摄像机视角（进入漫游时保存的位置/朝向/轨道目标会原样恢复）。
 // 按键在「程序设置」里重映射，绑定随其它配置一起存进 motion-studio.json 的 roam-keys。
 
-type RoamAction = 'forward' | 'back' | 'left' | 'right' | 'up' | 'down'
-const ROAM_ACTIONS: readonly RoamAction[] = ['forward', 'back', 'left', 'right', 'up', 'down']
+type RoamAction = 'forward' | 'back' | 'left' | 'right' | 'up' | 'down' | 'precise'
+const ROAM_ACTIONS: readonly RoamAction[] = ['forward', 'back', 'left', 'right', 'up', 'down', 'precise']
 const ROAM_ACTION_LABELS: Record<RoamAction, string> = {
-  forward: '前进', back: '后退', left: '左移', right: '右移', up: '上升', down: '下降',
+  forward: '前进', back: '后退', left: '左移', right: '右移', up: '上升', down: '下降', precise: '精准慢速',
 }
 const ROAM_DEFAULT_KEYS: Record<RoamAction, string> = {
   forward: 'KeyW', back: 'KeyS', left: 'KeyA', right: 'KeyD', up: 'Space', down: 'ShiftLeft',
+  precise: 'AltLeft',
 }
 const ROAM_KEYS_STORAGE = 'motion-roam-keys'
 const ROAM_CONFIG_FIELD = 'roam-keys'
-/** 漫游移动速度（场景单位/秒）：模型体量约 1~4 单位，2.6 走起来不飘 */
-const ROAM_SPEED = 2.6
+const ROAM_SETTINGS_FIELD = 'roam-settings'
+const ROAM_SETTINGS_STORAGE = 'motion-roam-settings'
+/** 漫游默认移动速度（场景单位/秒）：模型体量约 1~4 单位，2.6 走起来不飘 */
+const ROAM_DEFAULT_SPEED = 2.6
+const ROAM_MIN_SPEED = 0.5
+const ROAM_MAX_SPEED = 10
+/** 按住「精准慢速」键时的默认速度倍率：2.6 -> 0.65 单位/秒，方便微调机位 */
+const ROAM_DEFAULT_SLOW_SCALE = 0.25
+const ROAM_MIN_SLOW_SCALE = 0.05
+const ROAM_MAX_SLOW_SCALE = 1
+let roamSpeed = ROAM_DEFAULT_SPEED
+let roamSlowScale = ROAM_DEFAULT_SLOW_SCALE
+let roamSettingsSaveTimer = 0
+
+// 启动自动检查更新（可在「程序设置」关闭）
+const AUTO_UPDATE_FIELD = 'auto-update'
+const AUTO_UPDATE_STORAGE = 'motion-auto-update'
+let autoUpdateCheck = true
 
 let roamKeys: Record<RoamAction, string> = { ...ROAM_DEFAULT_KEYS }
 let roamEnabled = false
@@ -993,20 +1010,99 @@ async function persistRoamKeys(): Promise<void> {
   }
 }
 
+function normalizeRoamSettings(raw: unknown): { speed: number; slowScale: number } | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const obj = raw as Record<string, unknown>
+  const speedNum = typeof obj.speed === 'number' ? obj.speed : NaN
+  const slowNum = typeof obj.slowScale === 'number' ? obj.slowScale : NaN
+  if (!Number.isFinite(speedNum) && !Number.isFinite(slowNum)) return null
+  return {
+    speed: Number.isFinite(speedNum)
+      ? Math.max(ROAM_MIN_SPEED, Math.min(ROAM_MAX_SPEED, speedNum))
+      : ROAM_DEFAULT_SPEED,
+    slowScale: Number.isFinite(slowNum)
+      ? Math.max(ROAM_MIN_SLOW_SCALE, Math.min(ROAM_MAX_SLOW_SCALE, slowNum))
+      : ROAM_DEFAULT_SLOW_SCALE,
+  }
+}
+
+function loadRoamSettings(configRaw?: unknown): void {
+  let parsed: unknown = null
+  if (typeof configRaw === 'string' && configRaw.trim()) {
+    try { parsed = JSON.parse(configRaw) } catch { parsed = null }
+  } else if (configRaw && typeof configRaw === 'object') {
+    parsed = configRaw
+  }
+  if (!parsed) {
+    try { parsed = JSON.parse(localStorage.getItem(ROAM_SETTINGS_STORAGE) || 'null') } catch { parsed = null }
+  }
+  const next = normalizeRoamSettings(parsed)
+  if (next) {
+    roamSpeed = next.speed
+    roamSlowScale = next.slowScale
+  }
+  refreshRoamUi()
+}
+
+function schedulePersistRoamSettings(): void {
+  window.clearTimeout(roamSettingsSaveTimer)
+  roamSettingsSaveTimer = window.setTimeout(() => { void persistRoamSettings() }, 350)
+}
+
+async function persistRoamSettings(): Promise<void> {
+  const payload = { speed: roamSpeed, slowScale: roamSlowScale }
+  try { localStorage.setItem(ROAM_SETTINGS_STORAGE, JSON.stringify(payload)) } catch { /* 隐私模式忽略 */ }
+  refreshRoamUi()
+  if (!serverOk) return
+  try {
+    await writeStudioConfig({ [ROAM_SETTINGS_FIELD]: JSON.stringify(payload) })
+  } catch (e) {
+    setStatus(`漫游速度保存失败：${e instanceof Error ? e.message : String(e)}`)
+  }
+}
+
+/** 漫游速度 / 精准倍率滑杆与折叠摘要的数值同步 */
+function refreshRoamSettingsUi(): void {
+  const speedEl = document.getElementById('roam-speed') as HTMLInputElement | null
+  const speedWant = roamSpeed.toFixed(1)
+  if (speedEl && speedEl.value !== speedWant) speedEl.value = speedWant
+  const speedOut = document.getElementById('roam-speed-v')
+  if (speedOut) speedOut.textContent = roamSpeed.toFixed(1)
+  const slowEl = document.getElementById('roam-slow-scale') as HTMLInputElement | null
+  const pct = Math.round(roamSlowScale * 100)
+  if (slowEl && slowEl.value !== String(pct)) slowEl.value = String(pct)
+  const slowOut = document.getElementById('roam-slow-scale-v')
+  if (slowOut) slowOut.textContent = `${pct}%`
+}
+
+/** 启动时自动检查更新的开关（程序设置里持久化为 auto-update = 1 / 0） */
+function loadAutoUpdateSetting(raw?: unknown): void {
+  let value: unknown = raw
+  if (value === undefined || value === null || value === '') {
+    try { value = localStorage.getItem(AUTO_UPDATE_STORAGE) } catch { value = null }
+  }
+  if (typeof value === 'boolean') autoUpdateCheck = value
+  else if (typeof value === 'string') autoUpdateCheck = !(value === '0' || value.toLowerCase() === 'false')
+  const box = document.getElementById('auto-update-check') as HTMLInputElement | null
+  if (box) box.checked = autoUpdateCheck
+}
+
 function refreshRoamUi(): void {
   const btn = document.getElementById('btn-roam') as HTMLButtonElement | null
+  const slowLabel = roamKeyLabel(roamKeys.precise)
+  const slowPct = Math.round(roamSlowScale * 100)
   if (btn) {
     btn.textContent = roamEnabled ? '漫游视角：开' : '漫游视角：关'
     btn.classList.toggle('on', roamEnabled)
     const keys = `${roamKeyLabel(roamKeys.forward)}${roamKeyLabel(roamKeys.left)}${roamKeyLabel(roamKeys.back)}${roamKeyLabel(roamKeys.right)}`
     btn.title = roamEnabled
-      ? `漫游视角：${keys} 水平移动，${roamKeyLabel(roamKeys.up)} 上升，${roamKeyLabel(roamKeys.down)} 下降，左键拖拽转向；点击切回原摄像机视角`
-      : `摄像机漫游：${keys} 水平移动、${roamKeyLabel(roamKeys.up)} 上升、${roamKeyLabel(roamKeys.down)} 下降（可在「程序设置」重映射按键）；点击切换漫游视角`
+      ? `漫游视角：${keys} 水平移动，${roamKeyLabel(roamKeys.up)} 上升，${roamKeyLabel(roamKeys.down)} 下降，按住 ${slowLabel} 慢速(${slowPct}%)，左键拖拽转向；点击切回原摄像机视角`
+      : `摄像机漫游：${keys} 水平移动、${roamKeyLabel(roamKeys.up)} 上升、${roamKeyLabel(roamKeys.down)} 下降、按住 ${slowLabel} 慢速（可在「程序设置」重映射按键与速度）；点击切换漫游视角`
   }
   const hint = document.getElementById('roam-hint')
   if (hint) {
     hint.hidden = !roamEnabled
-    hint.textContent = `漫游视角 · ${roamKeyLabel(roamKeys.forward)}${roamKeyLabel(roamKeys.left)}${roamKeyLabel(roamKeys.back)}${roamKeyLabel(roamKeys.right)} 水平移动 · ${roamKeyLabel(roamKeys.up)} 上升 · ${roamKeyLabel(roamKeys.down)} 下降 · 左键拖拽转向`
+    hint.textContent = `漫游视角 · ${roamKeyLabel(roamKeys.forward)}${roamKeyLabel(roamKeys.left)}${roamKeyLabel(roamKeys.back)}${roamKeyLabel(roamKeys.right)} 水平移动 · ${roamKeyLabel(roamKeys.up)} 上升 · ${roamKeyLabel(roamKeys.down)} 下降 · 按住 ${slowLabel} 慢速(${slowPct}%) · 左键拖拽转向`
   }
   document.querySelectorAll<HTMLButtonElement>('[data-roam-action]').forEach((b) => {
     const action = b.dataset.roamAction as RoamAction
@@ -1015,6 +1111,7 @@ function refreshRoamUi(): void {
     b.textContent = capturing ? '按下新按键…' : roamKeyLabel(roamKeys[action])
     b.classList.toggle('capturing', capturing)
   })
+  refreshRoamSettingsUi()
 }
 
 function setRoamEnabled(on: boolean): void {
@@ -1050,12 +1147,13 @@ const roamForward = new THREE.Vector3()
 const roamRight = new THREE.Vector3()
 const roamMove = new THREE.Vector3()
 
-/** 每帧按当前按键更新漫游相机：WASD 沿视线水平面平移，空格/Shift 沿世界竖直轴上下 */
+/** 每帧按当前按键更新漫游相机：WASD 沿视线水平面平移，空格/Shift 沿世界竖直轴上下；按住精准键切换为慢速 */
 function updateRoamCamera(dt: number): void {
   if (!roamEnabled || !camera) return
   let f = 0
   let r = 0
   let u = 0
+  let precise = false
   for (const code of roamPressed) {
     const action = roamActionFor(code)
     if (action === 'forward') f += 1
@@ -1064,6 +1162,7 @@ function updateRoamCamera(dt: number): void {
     else if (action === 'left') r -= 1
     else if (action === 'up') u += 1
     else if (action === 'down') u -= 1
+    else if (action === 'precise') precise = true
   }
   if (!f && !r && !u) return
   camera.getWorldDirection(roamForward)
@@ -1076,7 +1175,8 @@ function updateRoamCamera(dt: number): void {
     .addScaledVector(roamRight, r)
     .addScaledVector(camera.up, u)
   if (roamMove.lengthSq() > 1) roamMove.normalize()
-  camera.position.addScaledVector(roamMove, Math.max(0, Math.min(dt, 0.1)) * ROAM_SPEED)
+  const speed = roamSpeed * (precise ? roamSlowScale : 1)
+  camera.position.addScaledVector(roamMove, Math.max(0, Math.min(dt, 0.1)) * speed)
   camera.updateMatrixWorld()
 }
 
@@ -1091,11 +1191,16 @@ function bindRoamControls(): void {
     const el = document.getElementById(id)
     return !!el && !el.hidden
   })
+  const modifierBound = (prefix: string): boolean =>
+    ROAM_ACTIONS.some((action) => roamKeys[action].startsWith(prefix))
   window.addEventListener('keydown', (e) => {
     if (!roamEnabled || roamBindingCapture || modalOpen() || typingTarget(e.target)) return
-    if (e.ctrlKey || e.metaKey || e.altKey) return
-    if (!roamActionFor(e.code)) return
-    if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault()
+    const action = roamActionFor(e.code)
+    if (!action) return
+    // 保留 Ctrl/Meta 系统快捷键（除非该修饰键本身被绑定为漫游按键，例如把精准慢速绑到 Ctrl）
+    if ((e.ctrlKey && !modifierBound('Control')) || (e.metaKey && !modifierBound('Meta'))) return
+    // 空格/方向键/Alt 会触发页面滚动或浏览器菜单，漫游时拦截
+    if (e.code === 'Space' || e.code.startsWith('Arrow') || e.code.startsWith('Alt')) e.preventDefault()
     roamPressed.add(e.code)
   })
   window.addEventListener('keyup', (e) => { roamPressed.delete(e.code) })
@@ -2981,6 +3086,9 @@ function bootstrap(): void {
     const cfg = await readStudioConfig()
     if (initialSelection !== modelSelection) return
     loadRoamKeys(cfg?.[ROAM_CONFIG_FIELD])
+    loadRoamSettings(cfg?.[ROAM_SETTINGS_FIELD])
+    loadAutoUpdateSetting(cfg?.[AUTO_UPDATE_FIELD])
+    checkUpdatesOnStartup()
     if (typeof cfg?.dir === 'string' && cfg.dir) libraryDir = cfg.dir
     if (typeof cfg?.model === 'string' && cfg.model) libraryModel = cfg.model
     if (!libraryDir) libraryDir = '测试用模型/em124/motions'
@@ -6443,18 +6551,30 @@ function bootstrap(): void {
     w.__studioRoam = (opts?: {
       enabled?: boolean; keys?: Partial<Record<RoamAction, string>>; step?: number
       fov?: number; resetCam?: boolean; resetFov?: boolean
+      speed?: number; slowScale?: number; hold?: string[] | null; clearHold?: boolean
     }) => {
       if (opts?.keys) {
         roamKeys = { ...roamKeys, ...opts.keys }
         refreshRoamUi()
       }
+      if (typeof opts?.speed === 'number') roamSpeed = Math.max(ROAM_MIN_SPEED, Math.min(ROAM_MAX_SPEED, opts.speed))
+      if (typeof opts?.slowScale === 'number') roamSlowScale = Math.max(ROAM_MIN_SLOW_SCALE, Math.min(ROAM_MAX_SLOW_SCALE, opts.slowScale))
+      if (opts?.keys || typeof opts?.speed === 'number' || typeof opts?.slowScale === 'number') refreshRoamUi()
       if (typeof opts?.enabled === 'boolean') setRoamEnabled(opts.enabled)
+      if (opts?.clearHold) roamPressed.clear()
+      if (Array.isArray(opts?.hold)) {
+        roamPressed.clear()
+        for (const code of opts.hold) roamPressed.add(code)
+      }
       if (typeof opts?.step === 'number') updateRoamCamera(opts.step)
       if (typeof opts?.fov === 'number') setCameraFov(opts.fov)
       if (opts?.resetFov) resetCameraFov()
       if (opts?.resetCam) resetCameraPosition()
+      const preciseHeld = Array.from(roamPressed).some((c) => roamActionFor(c) === 'precise')
       return {
         enabled: roamEnabled, keys: { ...roamKeys }, pressed: [...roamPressed],
+        speed: roamSpeed, slowScale: roamSlowScale,
+        effectiveSpeed: roamSpeed * (preciseHeld ? roamSlowScale : 1),
         cam: camera.position.toArray(), target: controls.target.toArray(),
         quaternion: camera.quaternion.toArray(), fov: camera.fov,
         home: { cam: camHome.pos.toArray(), target: camHome.target.toArray() },
@@ -6586,6 +6706,173 @@ function bootstrap(): void {
       if (settingsBuild) settingsBuild.textContent = '无法读取'
     }
   }
+
+  // 顶部更新提示：启动自动检查发现新版本 / 未连接到仓库时弹出，展示一段时间后自动消失
+  const updateBanner = document.getElementById('update-banner')
+  const updateBannerText = document.getElementById('update-banner-text')
+  const updateBannerLink = document.getElementById('update-banner-link') as HTMLAnchorElement | null
+  const updateBannerClose = document.getElementById('update-banner-close')
+  let updateBannerTimer = 0
+  let updateBannerHideTimer = 0
+  function hideUpdateBanner(): void {
+    window.clearTimeout(updateBannerTimer)
+    if (!updateBanner || updateBanner.hidden) return
+    updateBanner.classList.add('closing')
+    window.clearTimeout(updateBannerHideTimer)
+    updateBannerHideTimer = window.setTimeout(() => {
+      updateBanner.hidden = true
+      updateBanner.classList.remove('closing')
+    }, 220)
+  }
+  function showUpdateBanner(opts: { text: string; link?: string; warn?: boolean; duration?: number }): void {
+    if (!updateBanner || !updateBannerText) return
+    window.clearTimeout(updateBannerTimer)
+    window.clearTimeout(updateBannerHideTimer)
+    updateBanner.classList.remove('closing')
+    updateBanner.classList.toggle('warn', !!opts.warn)
+    updateBannerText.textContent = opts.text
+    if (updateBannerLink) {
+      if (opts.link) {
+        updateBannerLink.href = opts.link
+        updateBannerLink.hidden = false
+      } else {
+        updateBannerLink.hidden = true
+      }
+    }
+    updateBanner.hidden = false
+    // 重新触发入场动画
+    updateBanner.classList.remove('show')
+    void updateBanner.offsetWidth
+    updateBanner.classList.add('show')
+    updateBannerTimer = window.setTimeout(hideUpdateBanner, opts.duration ?? 12000)
+  }
+  updateBannerClose?.addEventListener('click', () => hideUpdateBanner())
+
+  function parseVersion(text: string): number[] | null {
+    const m = text.match(/(\d+)\.(\d+)\.(\d+)/)
+    return m ? m.slice(1, 4).map(Number) : null
+  }
+  function compareVersion(latest: number[] | null, cur: number[] | null): number {
+    if (!latest || !cur) return 0
+    for (let i = 0; i < 3; i++) {
+      if (latest[i] !== cur[i]) return latest[i] > cur[i] ? 1 : -1
+    }
+    return 0
+  }
+  type ReleaseCheck =
+    | { ok: true; tag: string; url: string; publishedAt: string }
+    | { ok: false; reason: string; notFound: boolean }
+  async function fetchLatestRelease(): Promise<ReleaseCheck> {
+    const ctrl = new AbortController()
+    const abortTimer = window.setTimeout(() => ctrl.abort(), 8000)
+    try {
+      const res = await fetch(GITHUB_RELEASES_API, {
+        cache: 'no-store', headers: { Accept: 'application/vnd.github+json' }, signal: ctrl.signal,
+      })
+      if (res.status === 404) {
+        return { ok: false, notFound: true, reason: '仓库尚未发布 Release，或仓库暂未公开。' }
+      }
+      if (!res.ok) {
+        const extra = res.status === 403 ? '（可能触发 API 频率限制）' : ''
+        return { ok: false, notFound: false, reason: `GitHub HTTP ${res.status}${extra}` }
+      }
+      const release = await res.json() as {
+        tag_name?: string; name?: string; html_url?: string; published_at?: string
+      }
+      const tag = String(release.tag_name || release.name || '').trim() || '（未标注标签）'
+      const href = String(release.html_url || '')
+      return {
+        ok: true, tag,
+        url: href.startsWith(GITHUB_REPO + '/releases/') ? href : GITHUB_REPO + '/releases',
+        publishedAt: String(release.published_at || ''),
+      }
+    } catch (e) {
+      const aborted = e instanceof DOMException && e.name === 'AbortError'
+      const detail = aborted ? '连接超时' : (e instanceof Error ? e.message : '')
+      return { ok: false, notFound: false, reason: detail ? `未连接到仓库（${detail}）` : '未连接到仓库' }
+    } finally {
+      window.clearTimeout(abortTimer)
+    }
+  }
+  async function checkForUpdates(mode: 'manual' | 'startup'): Promise<void> {
+    const token = ++updateCheckToken
+    const say = (text: string): void => {
+      if (token === updateCheckToken && updateStatus) updateStatus.textContent = text
+    }
+    if (mode === 'manual') {
+      if (updateReleases) updateReleases.replaceChildren()
+      say('正在检查 GitHub 发布…')
+    }
+    if (!currentBuild && !currentVersion) await refreshSettingsInfo()
+    if (token !== updateCheckToken) return
+    const result = await fetchLatestRelease()
+    if (token !== updateCheckToken) return
+    if (!result.ok) {
+      if (mode === 'manual') {
+        say(result.notFound ? result.reason
+          : `检查更新失败：${result.reason}（可稍后重试或打开仓库链接）`)
+        if (updateReleases) {
+          const a = document.createElement('a')
+          a.href = GITHUB_REPO + '/releases'
+          a.target = '_blank'
+          a.rel = 'noopener noreferrer'
+          a.textContent = '在 GitHub 查看仓库与发布'
+          updateReleases.appendChild(a)
+        }
+        return
+      }
+      showUpdateBanner({
+        warn: true,
+        text: result.notFound
+          ? '未连接到仓库或仓库尚未发布 Release，无法检查更新'
+          : '未连接到仓库，无法检查更新',
+        duration: 10000,
+      })
+      return
+    }
+    const cur = parseVersion(currentVersion || currentBuild)
+    const latest = parseVersion(result.tag)
+    const cmp = compareVersion(latest, cur)
+    let verdict = `最新 Release：${result.tag}（当前版本：${currentBuild || '读取中'}）`
+    if (cur && latest) {
+      verdict = cmp > 0
+        ? `发现新版本 ${result.tag}（当前 ${currentBuild}）`
+        : cmp === 0
+          ? `已是最新版本（${currentBuild}）`
+          : `当前版本 ${currentBuild} 高于最新 Release ${result.tag}`
+    }
+    say(verdict)
+    if (updateReleases) {
+      const a = document.createElement('a')
+      a.href = result.url
+      a.target = '_blank'
+      a.rel = 'noopener noreferrer'
+      a.textContent = `查看 Release：${result.tag}${result.publishedAt ? ' · ' + result.publishedAt.slice(0, 10) : ''}`
+      updateReleases.appendChild(a)
+    }
+    if (mode === 'startup' && cmp > 0) {
+      showUpdateBanner({
+        text: `发现新版本 ${result.tag}（当前 ${currentBuild || currentVersion || '未知'}）`,
+        link: result.url,
+        duration: 12000,
+      })
+    }
+  }
+  function checkUpdatesOnStartup(): void {
+    if (!autoUpdateCheck) return
+    // 等首屏渲染稳定后再请求 GitHub，避免和模型/资源加载抢启动时间
+    window.setTimeout(() => { void checkForUpdates('startup') }, 900)
+  }
+  const autoUpdateCheckbox = document.getElementById('auto-update-check') as HTMLInputElement | null
+  autoUpdateCheckbox?.addEventListener('change', () => {
+    autoUpdateCheck = autoUpdateCheckbox.checked
+    try { localStorage.setItem(AUTO_UPDATE_STORAGE, autoUpdateCheck ? '1' : '0') } catch { /* 隐私模式忽略 */ }
+    if (!serverOk) return
+    void writeStudioConfig({ [AUTO_UPDATE_FIELD]: autoUpdateCheck ? '1' : '0' }).catch((e) => {
+      setStatus(`自动更新设置保存失败：${e instanceof Error ? e.message : String(e)}`)
+    })
+  })
+
   const roamKeyStatus = document.getElementById('roam-keys-status')
   let roamKeyMsgTimer = 0
   function showRoamKeyStatus(text: string): void {
@@ -6622,7 +6909,7 @@ function bootstrap(): void {
     const action = roamBindingCapture
     const previous = roamKeys[action]
     for (const other of ROAM_ACTIONS) {
-      if (other !== action && roamKeys[other] === e.code) roamKeys[other] = previous
+      if (other !== action && roamCodeMatches(roamKeys[other], e.code)) roamKeys[other] = previous
     }
     roamKeys[action] = e.code
     roamBindingCapture = null
@@ -6637,6 +6924,29 @@ function bootstrap(): void {
     showRoamKeyStatus('已恢复默认按键')
     void persistRoamKeys()
   })
+  const roamSpeedEl = document.getElementById('roam-speed') as HTMLInputElement | null
+  roamSpeedEl?.addEventListener('input', () => {
+    const value = Number(roamSpeedEl.value)
+    if (!Number.isFinite(value)) return
+    roamSpeed = Math.max(ROAM_MIN_SPEED, Math.min(ROAM_MAX_SPEED, value))
+    refreshRoamUi()
+    schedulePersistRoamSettings()
+  })
+  const roamSlowScaleEl = document.getElementById('roam-slow-scale') as HTMLInputElement | null
+  roamSlowScaleEl?.addEventListener('input', () => {
+    const value = Number(roamSlowScaleEl.value)
+    if (!Number.isFinite(value)) return
+    roamSlowScale = Math.max(ROAM_MIN_SLOW_SCALE, Math.min(ROAM_MAX_SLOW_SCALE, value / 100))
+    refreshRoamUi()
+    schedulePersistRoamSettings()
+  })
+  document.getElementById('btn-roam-speed-reset')?.addEventListener('click', () => {
+    roamSpeed = ROAM_DEFAULT_SPEED
+    roamSlowScale = ROAM_DEFAULT_SLOW_SCALE
+    refreshRoamUi()
+    showRoamKeyStatus('已恢复默认速度')
+    void persistRoamSettings()
+  })
 
   function closeSettings(): void {
     if (roamBindingCapture) {
@@ -6649,10 +6959,10 @@ function bootstrap(): void {
   document.getElementById('btn-settings')?.addEventListener('click', () => {
     if (!settingsModal) return
     settingsModal.hidden = false
+    if (autoUpdateCheckbox) autoUpdateCheckbox.checked = autoUpdateCheck
     refreshRoamUi()
     void refreshSettingsInfo()
   })
-  document.getElementById('btn-settings-close')?.addEventListener('click', closeSettings)
   document.getElementById('btn-settings-close')?.addEventListener('click', closeSettings)
   settingsModal?.addEventListener('click', (e) => {
     if (e.target === settingsModal) closeSettings()
@@ -6661,71 +6971,26 @@ function bootstrap(): void {
     if (e.key === 'Escape' && settingsModal && !settingsModal.hidden) closeSettings()
   })
   document.getElementById('btn-check-update')?.addEventListener('click', () => {
-    void (async () => {
-      const token = ++updateCheckToken
-      const say = (text: string): void => {
-        if (token === updateCheckToken && updateStatus) updateStatus.textContent = text
-      }
-      if (updateReleases) updateReleases.replaceChildren()
-      say('正在检查 GitHub 发布…')
-      try {
-        const res = await fetch(GITHUB_RELEASES_API, {
-          cache: 'no-store', headers: { Accept: 'application/vnd.github+json' },
-        })
-        if (token !== updateCheckToken) return
-        if (res.status === 404) {
-          say('仓库尚未发布 Release，或仓库暂未公开。')
-          if (updateReleases) {
-            const a = document.createElement('a')
-            a.href = GITHUB_REPO + '/releases'
-            a.target = '_blank'
-            a.rel = 'noopener noreferrer'
-            a.textContent = '在 GitHub 查看仓库与发布'
-            updateReleases.appendChild(a)
-          }
-          return
-        }
-        if (!res.ok) throw new Error(`GitHub HTTP ${res.status}${res.status === 403 ? '（可能触发 API 频率限制）' : ''}`)
-        const release = await res.json() as {
-          tag_name?: string; name?: string; html_url?: string; published_at?: string
-        }
-        if (token !== updateCheckToken) return
-        const tag = String(release.tag_name || release.name || '').trim() || '（未标注标签）'
-        const versionOf = (text: string): number[] | null => {
-          const m = text.match(/(\d+)\.(\d+)\.(\d+)/)
-          return m ? m.slice(1, 4).map(Number) : null
-        }
-        const cur = versionOf(currentVersion || currentBuild)
-        const latest = versionOf(tag)
-        let verdict = `最新 Release：${tag}（当前版本：${currentBuild || '读取中'}）`
-        if (cur && latest) {
-          let cmp = 0
-          for (let i = 0; i < 3; i++) {
-            if (latest[i] !== cur[i]) { cmp = latest[i] > cur[i] ? 1 : -1; break }
-          }
-          verdict = cmp > 0
-            ? `发现新版本 ${tag}（当前 ${currentBuild}）`
-            : cmp === 0
-              ? `已是最新版本（${currentBuild}）`
-              : `当前版本 ${currentBuild} 高于最新 Release ${tag}`
-        }
-        say(verdict)
-        if (updateReleases) {
-          const a = document.createElement('a')
-          const href = String(release.html_url || '')
-          a.href = href.startsWith(GITHUB_REPO + '/releases/') ? href : GITHUB_REPO + '/releases'
-          a.target = '_blank'
-          a.rel = 'noopener noreferrer'
-          a.textContent = `查看 Release：${tag}${release.published_at ? ' · ' + release.published_at.slice(0, 10) : ''}`
-          updateReleases.appendChild(a)
-        }
-      } catch (e) {
-        if (token === updateCheckToken) {
-          say(`检查更新失败：${e instanceof Error ? e.message : String(e)}（可稍后重试或打开仓库链接）`)
-        }
-      }
-    })()
+    void checkForUpdates('manual')
   })
+  // 自动化验证入口（无头脚本用）：触发检查 / 展示提示 / 读取状态
+  ;(window as unknown as Record<string, unknown>).__studioUpdate = (opts?: {
+    check?: 'manual' | 'startup'
+    show?: { text: string; link?: string; warn?: boolean; duration?: number }
+    hide?: boolean
+  }) => {
+    if (opts?.check) void checkForUpdates(opts.check)
+    if (opts?.show) showUpdateBanner(opts.show)
+    if (opts?.hide) hideUpdateBanner()
+    return {
+      autoUpdate: autoUpdateCheck,
+      build: currentBuild,
+      version: currentVersion,
+      bannerVisible: !!updateBanner && !updateBanner.hidden,
+      bannerText: updateBannerText?.textContent || '',
+      bannerLink: updateBannerLink && !updateBannerLink.hidden ? updateBannerLink.href : '',
+    }
+  }
   ;(window as unknown as { __ready?: boolean }).__ready = true
 }
 

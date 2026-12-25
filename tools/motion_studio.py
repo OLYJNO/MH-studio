@@ -160,7 +160,7 @@ GEN_PATH_FIELDS = {
     "mhr-game-dir": "read-dir", "mhr-extract-dir": "write-dir", "mhr-list-path": "read-file",
 }
 CONFIG_FIELDS = {"dir", "model", *PATH_FIELDS.values(), *GEN_PATH_FIELDS,
-                 "roam-keys",
+                 "roam-keys", "roam-settings", "auto-update",
                  *(f"motion-lastdir:{mode}" for mode in ("cv-dir", "cv-out", "model"))}
 MODEL_ROOT = os.path.join(DATA, "模型")
 OUT_ROOT = os.path.join(DATA, "测试用模型")

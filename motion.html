@@ -411,12 +411,70 @@
         max-width: calc(100% - 280px);
       }
       #roam-hint[hidden] { display: none; }
-      /* 程序设置：漫游按键绑定 */
+      /* 顶部更新提示：启动自动检查触发，展示一段时间后自动消失 */
+      #update-banner {
+        position: fixed;
+        top: 10px;
+        left: 50%;
+        transform: translate(-50%, 0);
+        z-index: 120;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        max-width: min(720px, calc(100vw - 32px));
+        padding: 8px 12px;
+        background: rgba(30, 32, 48, 0.97);
+        border: 1px solid var(--accent);
+        border-radius: 8px;
+        box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
+        color: var(--fg);
+        font-size: 12px;
+        animation: update-banner-in 0.25s ease;
+        transition: opacity 0.22s ease, transform 0.22s ease;
+      }
+      #update-banner[hidden] { display: none; }
+      #update-banner.warn { border-color: #d9a441; }
+      #update-banner.closing { opacity: 0; transform: translate(-50%, -10px); }
+      #update-banner-text { flex: 1 1 auto; min-width: 0; }
+      #update-banner-link { color: var(--accent-2); text-decoration: none; white-space: nowrap; }
+      #update-banner-link:hover { text-decoration: underline; }
+      #update-banner-link[hidden] { display: none; }
+      #update-banner-close { flex: 0 0 auto; padding: 2px 8px; font-size: 11px; background: transparent; }
+      @keyframes update-banner-in {
+        from { opacity: 0; transform: translate(-50%, -10px); }
+        to { opacity: 1; transform: translate(-50%, 0); }
+      }
+      /* 程序设置：可折叠分组（默认收起）与漫游设置 */
+      .settings-fold {
+        border: 1px solid var(--border);
+        border-radius: 7px;
+        padding: 0 10px;
+        background: rgba(255, 255, 255, 0.02);
+      }
+      .settings-fold > summary {
+        cursor: pointer;
+        user-select: none;
+        list-style: none;
+        padding: 8px 0;
+        font-size: 12px;
+        font-weight: 600;
+        color: var(--fg);
+      }
+      .settings-fold > summary::-webkit-details-marker { display: none; }
+      .settings-fold > summary::before { content: '▸ '; color: var(--accent-2); }
+      .settings-fold[open] > summary::before { content: '▾ '; }
+      .settings-fold-body { display: flex; flex-direction: column; gap: 6px; padding-bottom: 10px; }
       .roam-keys { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 12px; }
       .roam-key-row { display: flex; align-items: center; gap: 8px; font-size: 12px; }
-      .roam-key-row > span { color: var(--fg-dim); width: 38px; flex: 0 0 auto; }
+      .roam-key-row > span { color: var(--fg-dim); width: 56px; flex: 0 0 auto; }
       .roam-key-btn { flex: 1 1 auto; min-width: 0; padding: 4px 10px; text-align: center; }
       .roam-key-btn.capturing { border-color: var(--accent); color: var(--accent-2); }
+      .roam-slider-row { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--fg-dim); }
+      .roam-slider-row > span { flex: 0 0 auto; width: 76px; }
+      .roam-slider-row input[type="range"] { flex: 1 1 auto; min-width: 0; width: auto; margin: 0; }
+      .roam-slider-row b { flex: 0 0 auto; width: 44px; text-align: right; color: var(--fg); font-weight: 500; }
+      .settings-check { display: inline-flex; align-items: center; gap: 7px; font-size: 12px; color: var(--fg); cursor: pointer; user-select: none; }
+      .settings-check input { accent-color: var(--accent); margin: 0; }
       /* 相机控制：焦距设置默认折叠，点击标题展开/收起 */
       #cam-controls {
         position: absolute; right: 12px; top: 212px;
@@ -704,6 +762,11 @@
     </style>
   </head>
   <body>
+    <div id="update-banner" role="status" aria-live="polite" hidden>
+      <span id="update-banner-text"></span>
+      <a id="update-banner-link" target="_blank" rel="noopener noreferrer" hidden>查看更新</a>
+      <button id="update-banner-close" type="button" title="关闭提示">关闭</button>
+    </div>
     <header class="topbar">
       <span class="title">MH-studio</span>
       <div class="gen-tabs" role="tablist" aria-label="游戏代际">
@@ -1312,25 +1375,43 @@
             <a id="settings-repo" href="https://github.com/OLYJNO/MH-studio" target="_blank" rel="noopener noreferrer" style="color:var(--accent-2);word-break:break-all">https://github.com/OLYJNO/MH-studio</a>
           </div>
           <div>当前版本：<span id="settings-build" class="hint">读取中…</span></div>
-          <div>
-            <div class="hint" style="margin-bottom:4px">摄像机漫游按键（预览界面右侧「漫游视角」按钮开启；点击按键后按下新键，Esc 取消）</div>
-            <div id="roam-keys" class="roam-keys">
-              <div class="roam-key-row"><span>前进</span><button type="button" class="roam-key-btn" data-roam-action="forward">W</button></div>
-              <div class="roam-key-row"><span>后退</span><button type="button" class="roam-key-btn" data-roam-action="back">S</button></div>
-              <div class="roam-key-row"><span>左移</span><button type="button" class="roam-key-btn" data-roam-action="left">A</button></div>
-              <div class="roam-key-row"><span>右移</span><button type="button" class="roam-key-btn" data-roam-action="right">D</button></div>
-              <div class="roam-key-row"><span>上升</span><button type="button" class="roam-key-btn" data-roam-action="up">空格</button></div>
-              <div class="roam-key-row"><span>下降</span><button type="button" class="roam-key-btn" data-roam-action="down">左 Shift</button></div>
+          <details id="roam-settings" class="settings-fold">
+            <summary title="点击展开或收起摄像机漫游的按键绑定与速度设置">摄像机漫游设置（按键、速度、精准慢速）</summary>
+            <div class="settings-fold-body">
+              <div class="hint">预览界面右侧「漫游视角」按钮开启；点击按键后按下新键，Esc 取消。修改立即生效并保存。</div>
+              <div id="roam-keys" class="roam-keys">
+                <div class="roam-key-row"><span>前进</span><button type="button" class="roam-key-btn" data-roam-action="forward">W</button></div>
+                <div class="roam-key-row"><span>后退</span><button type="button" class="roam-key-btn" data-roam-action="back">S</button></div>
+                <div class="roam-key-row"><span>左移</span><button type="button" class="roam-key-btn" data-roam-action="left">A</button></div>
+                <div class="roam-key-row"><span>右移</span><button type="button" class="roam-key-btn" data-roam-action="right">D</button></div>
+                <div class="roam-key-row"><span>上升</span><button type="button" class="roam-key-btn" data-roam-action="up">空格</button></div>
+                <div class="roam-key-row"><span>下降</span><button type="button" class="roam-key-btn" data-roam-action="down">左 Shift</button></div>
+                <div class="roam-key-row" title="按住该键时临时切换到更慢的移动速度，用于精准控制位移"><span>精准慢速</span><button type="button" class="roam-key-btn" data-roam-action="precise">左 Alt</button></div>
+              </div>
+              <label class="roam-slider-row" title="漫游时的移动速度（场景单位/秒）">
+                <span>移动速度</span>
+                <input id="roam-speed" type="range" min="0.5" max="10" step="0.1" value="2.6" />
+                <b id="roam-speed-v">2.6</b>
+              </label>
+              <label class="roam-slider-row" title="按住「精准慢速」键时的速度倍率（相对移动速度）">
+                <span>精准速度倍率</span>
+                <input id="roam-slow-scale" type="range" min="5" max="100" step="5" value="25" />
+                <b id="roam-slow-scale-v">25%</b>
+              </label>
+              <div class="convert-row" style="gap:8px;margin-top:4px;flex-wrap:wrap">
+                <button id="btn-roam-reset" type="button">恢复默认按键</button>
+                <button id="btn-roam-speed-reset" type="button">恢复默认速度</button>
+                <span id="roam-keys-status" class="hint" role="status"></span>
+              </div>
             </div>
-            <div class="convert-row" style="gap:8px;margin-top:6px">
-              <button id="btn-roam-reset" type="button">恢复默认按键</button>
-              <span id="roam-keys-status" class="hint" role="status"></span>
-            </div>
-          </div>
+          </details>
           <div class="convert-row" style="gap:8px;flex-wrap:wrap">
             <button id="btn-check-update" type="button" class="primary">检查更新</button>
             <span id="update-status" class="hint" role="status">点击检查 GitHub 发布</span>
           </div>
+          <label class="settings-check" title="打开程序后自动检查 GitHub 最新发布；发现新版本或无法连接到仓库时，在界面顶部提示一段时间后消失">
+            <input id="auto-update-check" type="checkbox" checked /> 启动时自动检查更新
+          </label>
           <div id="update-releases" class="hint"></div>
         </div>
         <div class="bm-foot">
