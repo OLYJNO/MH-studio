@@ -255,11 +255,73 @@ def bone_world_matrices(model):
     return bones, parent, world
 
 
+def coincident_bone_reps(bones, parent, world, max_dist):
+    """共位骨分组：父子或同父兄弟、且 rest 世界位置重合（≤ max_dist）→ 同一代表骨。
+
+    为什么要做：MHW 的 8 权重顶点（IASkin8wt*）常同时绑在 3~6 根「共位小骨」上
+    （em050 的 B004/B026/B133 互相只差 0.1m 左右，像同一段颈骨上的辅助骨）。
+    glTF / three 的 GLTFLoader 只支持 4 个影响（JOINTS_0），逐顶点「按权重大小取前 4」
+    会让相邻顶点留下的骨不同（一个留 B005、邻居留 B002）→ 播放动作时被相距很远的
+    骨拉扯成「撕裂」。先把共位骨的权重累加到同一个代表骨，多数 8wt 顶点自然降到
+    ≤4 个影响，且相邻顶点结果一致。
+
+    max_dist 用 mod3 世界单位（cm，调用方按 0.15m/scale 换算）。
+    parent<0 的独立根级辅助骨（em050 的 B178..B184，动画里带 4~6m 位移）不参与合并，
+    避免把它们卷进 root。
+    """
+    n = len(bones)
+    if n == 0:
+        return []
+    pos = np.array([np.asarray(world[i])[:3, 3] for i in range(n)], dtype=np.float64)
+    par = [int(p) for p in parent]
+    depth = [0] * n
+    for i in range(n):
+        d, p = 0, par[i]
+        while 0 <= p < n and d < n:
+            d += 1
+            p = par[p]
+        depth[i] = d
+    uf = list(range(n))
+
+    def find(x):
+        while uf[x] != x:
+            uf[x] = uf[uf[x]]
+            x = uf[x]
+        return x
+
+    def union(a, b):
+        ra, rb = find(a), find(b)
+        if ra != rb:
+            uf[rb] = ra
+
+    limit = float(max_dist)
+    for i in range(n):
+        p = par[i]
+        if p < 0 or p >= n:
+            continue
+        if float(np.linalg.norm(pos[i] - pos[p])) <= limit:
+            union(i, p)
+        for j in range(i + 1, n):
+            if par[j] != p:
+                continue
+            if float(np.linalg.norm(pos[i] - pos[j])) <= limit:
+                union(i, j)
+    groups = {}
+    for i in range(n):
+        groups.setdefault(find(i), []).append(i)
+    reps = list(range(n))
+    for grp in groups.values():
+        root = min(grp, key=lambda x: (depth[x], x))
+        for x in grp:
+            reps[x] = root
+    return reps
+
+
 # --------------------------------------------------------------------------- #
 # geometry gathering
 # --------------------------------------------------------------------------- #
 def gather_primitives(model, lod, scale, skip_materials=(), max_weights=4,
-                      span_limits=None, uv_flip=True):
+                      span_limits=None, uv_flip=True, bone_reps=None, bone_pos=None):
     """Collect mesh parts of the requested LOD, **one entry per mesh part**.
 
     这里刻意不做任何合并。早期版本按 materialIdx 把部件拼成一个大的
@@ -354,17 +416,46 @@ def gather_primitives(model, lod, scale, skip_materials=(), max_weights=4,
 
         joints = np.zeros((count, 4), dtype=np.uint8)
         weights = np.zeros((count, 4), dtype=np.float32)
+        per_vert = {}
         for bone_id, entries in data["weightGroups"].items():
             for vidx, w in entries:
                 if vidx >= count or w <= 0:
                     continue
-                slot = int(np.argmin(weights[vidx]))
-                if weights[vidx][slot] < w:
-                    weights[vidx][slot] = w
-                    joints[vidx][slot] = bone_id
+                vm = per_vert.get(vidx)
+                if vm is None:
+                    per_vert[vidx] = {bone_id: w}
+                else:
+                    vm[bone_id] = vm.get(bone_id, 0.0) + w
+        for vidx, wmap in per_vert.items():
+            if len(wmap) > max_weights:
+                # >4 个影响（MHW 8wt 顶点）：先把共位骨权重并入同一代表骨。
+                # 直接按权重大小取前 4 会让相邻顶点留下的骨不同（一个留颈骨、
+                # 邻居留躯干骨）→ 播放动作时被相距很远的骨拉扯成「撕裂」。
+                if bone_reps is not None:
+                    merged = {}
+                    for b, w in wmap.items():
+                        rb = bone_reps[b] if 0 <= b < len(bone_reps) else b
+                        merged[rb] = merged.get(rb, 0.0) + w
+                    wmap = merged
+                if len(wmap) > max_weights:
+                    # 合并后仍超限：保留前 4 大，其余小权重并入 rest 距离最近的保留骨
+                    items = sorted(wmap.items(), key=lambda kv: -kv[1])
+                    keep = dict(items[:max_weights])
+                    if bone_pos is not None:
+                        for b, w in items[max_weights:]:
+                            pb = bone_pos[b]
+                            nb = min(keep, key=lambda kb: float(
+                                np.sum((pb - bone_pos[kb]) ** 2)))
+                            keep[nb] += w
+                    wmap = keep
+            items = sorted(wmap.items(), key=lambda kv: -kv[1])[:max_weights]
+            for slot, (b, w) in enumerate(items):
+                joints[vidx][slot] = b if b <= 255 else 255
+                weights[vidx][slot] = w
         wsum = weights.sum(axis=1, keepdims=True)
         wsum[wsum == 0] = 1.0
         weights /= wsum
+
 
         # Face indices in a single mesh part are absolute in the shared vertex
         # buffer; Mod3MeshCollection.traditionalMeshStructure would subtract
@@ -2181,8 +2272,13 @@ def convert(mod3_path, out_path, lod=1, tex_size=0, with_textures=True, scale=0.
     bone_count = len(bones)
     print(f"  bone world matrices: {bone_count}")
 
+    # coincident bone reps + rest positions (used only for verts with >4 influences; world is cm)
+    bone_reps = coincident_bone_reps(bones, parent, world, 0.15 / max(scale, 1e-9))
+    bone_pos = np.array([np.asarray(world[i])[:3, 3] for i in range(bone_count)],
+                        dtype=np.float64)
     prims, stats = gather_primitives(model, lod, scale, skip_materials,
-                                     span_limits=span_limits, uv_flip=uv_flip)
+                                     span_limits=span_limits, uv_flip=uv_flip,
+                                     bone_reps=bone_reps, bone_pos=bone_pos)
     print(f"  lod={lod} parts={stats['parts']} verts={stats['verts']} tris={stats['tris']} "
           f"skipped={stats['skipped']} skipped_material={stats['skipped_material']} "
           f"skipped_span={stats['skipped_span']}")

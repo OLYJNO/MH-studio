@@ -117,7 +117,10 @@ class Mod3VertexWeightBase(CS.PyCStruct):
         return super().serialize()
 
 class Mod3VertexWeightExtended(CS.PyCStruct):
-    WEIGHT_MULTIPLIER = 255;
+    # 4x8bit 权重和 3x10bit 共用一个 1023 分母（不是 255）：按 255 会让 8wt
+    # 顶点权重和最高到 2.27，第 4~7 个权重被放大 4 倍而挤掉主骨，动作撕裂。
+    # 社区确认见 Mod3-MHW-Importer issue #14。
+    WEIGHT_MULTIPLIER = 1023;
     fields = OrderedDict([("tenBitWeight","uint32"),
                           ("byteWeights","ubyte[4]")])
     

@@ -72,12 +72,19 @@ def _weights_and_bones(arr, block):
         w[:, 3] = 1.0 - w[:, 0] - w[:, 1] - w[:, 2]
         bones = arr["bones"].astype(np.int32)
         return bones, w
-    # 8 weights: 10bit×3 + 4×ubyte + 补 1
+    # 8 weights: 3×10bit + 4×8bit + 补 1
+    # ⚠️ 4×8bit 权重和前面的 3×10bit 共用同一个 1023 分母，**不是 255**。
+    # 参考实现（Mod3VertexWeightExtended.WEIGHT_MULTIPLIER）曾写 255，导致 8wt 顶点
+    # 权重和最高到 2.27；convert.py 只保留 4 个最大权重再归一化时，第 4~7 个权重
+    # 被当成主导（例如 0.56 的骨挤掉 0.24 的骨）→ 顶点绑到跨部位的错误骨骼，
+    # 静止姿势正常（rest 蒙皮矩阵是单位阵看不出来），加载动作后被不同骨拉扯成
+    # 「撕裂」。实测 em050（煌黑龙）122381 个 8wt 顶点：按 255 和最大 2.271，
+    # 按 1023 后全部落在 0.988~1.002。社区同款结论见 Mod3-MHW-Importer issue #14。
     w = np.empty((n, 8), dtype=np.float64)
     w[:, 0] = (w32 & 0x3FF) / 1023.0
     w[:, 1] = ((w32 >> 10) & 0x3FF) / 1023.0
     w[:, 2] = ((w32 >> 20) & 0x3FF) / 1023.0
-    w[:, 3:7] = arr["w8"].astype(np.float64) / 255.0
+    w[:, 3:7] = arr["w8"].astype(np.float64) / 1023.0
     w[:, 7] = 1.0 - w[:, :7].sum(axis=1)
     bones = arr["bones"].astype(np.int32)
     return bones, w
