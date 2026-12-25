@@ -162,9 +162,11 @@ GEN_PATH_FIELDS = {
 CONFIG_FIELDS = {"dir", "model", *PATH_FIELDS.values(), *GEN_PATH_FIELDS,
                  "roam-keys", "roam-settings", "auto-update",
                  *(f"motion-lastdir:{mode}" for mode in ("cv-dir", "cv-out", "model"))}
-MODEL_ROOT = os.path.join(DATA, "模型")
+MODEL_ROOT = os.path.join(DATA, "模型")          # 旧版模型目录（仅兼容读取，不再由导出写入）
+TEXCACHE_ROOT = os.path.join(DATA, "texcache")   # MHWS 导出 GLB 时生成的贴图缓存（texcache/wilds/...）
+AUDIO_ROOT = os.path.join(DATA, "audio")         # Wwise 音频解包试听输出（audio/<em>/...）
 OUT_ROOT = os.path.join(DATA, "测试用模型")
-# 转换产出的 GLB 默认落在这里（MH-studio/GLB），与「模型」资源目录（图标/音频）分开
+# 转换产出的 GLB 默认落在这里（MH-studio/GLB），与 data/icons/list 资源及缓存目录分开
 GLB_ROOT = os.path.join(DATA, "GLB")
 
 MIME = {
@@ -1016,7 +1018,7 @@ def ch90_convert_state(cid, extract_dir="", check_path=None, name="", subdir="00
     """检查 ch90_<cid> 能否跑 convert_batch（以及缺的前置能否自动准备）。
 
     convert_batch 直接需要：Art/streaming 两侧 mesh、`.tmp/mdf_<cid>_v66.json`
-    材质 JSON、`模型/wilds/ch90_<cid>_textures` 贴图目录。缺材质/贴图时，只要
+    材质 JSON、`texcache/wilds/ch90_<cid>_textures` 贴图目录。缺材质/贴图时，只要
     解包目录里有 mdf2 与 tex，prep_ch90 会现场生成（`canPrep`）。
     """
     cid = str(cid or "").strip()
@@ -1038,7 +1040,7 @@ def ch90_convert_state(cid, extract_dir="", check_path=None, name="", subdir="00
         inputs = ch90_inputs(cid, root, DATA, subdir, char_cls)
         if check_path:
             # 只校验用户目录里的输入（Art/streaming mesh、chain）；mdf / 贴图目录
-            # 是工坊内部工作区（DATA/.tmp、DATA/模型），由 DATA 根统一授权，
+            # 是工坊内部工作区（DATA/.tmp、DATA/texcache），由 DATA 根统一授权，
             # 不能走 require（否则「路径未授权」直接把可转换的模型判死）。
             check_path(str(root), "read-dir")
             for key in ("art", "stream", "chain"):
@@ -2272,6 +2274,8 @@ def _pak_find_payload(game_dir, asset_path):
 def _resource_roots():
     base = Path(DATA).resolve()
     yield Path(os.path.abspath(MODEL_ROOT)), "write-dir"
+    yield Path(os.path.abspath(TEXCACHE_ROOT)), "write-dir"
+    yield Path(os.path.abspath(AUDIO_ROOT)), "write-dir"
     yield Path(os.path.abspath(OUT_ROOT)), "write-dir"
     yield Path(os.path.abspath(GLB_ROOT)), "write-dir"
     yield base / ".tmp" / "preview", "read-dir"
@@ -3167,7 +3171,7 @@ class Handler(WorkshopRequest, http.server.BaseHTTPRequestHandler):
             return self._send(400, {"ok": False, "error": err})
         if not banks:
             return self._send(400, {"ok": False, "error": "该怪物没有 sbnk"})
-        out_root = self._route_path(os.path.join(MODEL_ROOT, "audio", em), "write-dir")
+        out_root = self._route_path(os.path.join(AUDIO_ROOT, em), "write-dir")
         try:
             with state_lock(Path(out_root) / ".audio-extract"):
                 return self._extract_audio_batch(em, game, banks, out_root)
@@ -3591,7 +3595,7 @@ class Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
         self.access = StudioAccess(self.server_port, proxy_origin)
         self.workers = threading.BoundedSemaphore(16)
         self.jobs = threading.BoundedSemaphore(2)
-        self.audio_output_root = Path(MODEL_ROOT).resolve() / "audio"
+        self.audio_output_root = Path(AUDIO_ROOT).resolve()
         self._audio_key = secrets.token_bytes(32)
 
     def sign_audio_path(self, path):
@@ -3728,7 +3732,8 @@ def main():
 
     print("MH-studio 已启动")
     print("  地址：", url)
-    print("  原模型目录：", MODEL_ROOT)
+    print("  贴图缓存：", TEXCACHE_ROOT)
+    print("  音频输出：", AUDIO_ROOT)
     print("  输出目录：", OUT_ROOT)
     print("  命名文件：", NAMES_FILE)
 

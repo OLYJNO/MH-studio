@@ -9,6 +9,10 @@ defaults to ``ch90`` so existing callers and caches keep working.
 from pathlib import Path
 import re
 
+# MHWS 导出 GLB 时把游戏贴图转成 PNG 缓存到 <workspace>/texcache/wilds/ 下；
+# 旧版 <workspace>/模型/wilds/ 只用于一次性迁移复用，不再写入。
+TEXTURE_CACHE_DIR = "texcache"
+
 
 def resolve_stm_root(directory):
     if not directory or not str(directory).strip():
@@ -60,7 +64,7 @@ def ch90_inputs(cid, stm_root, workspace, subdir="0000", char_cls="ch90"):
         "art": Path(stm_root) / directory / f"{base}.mesh.241111606",
         "stream": Path(stm_root) / "streaming" / directory / f"{base}.mesh.241111606",
         "mdf": workspace / ".tmp" / mdf_name,
-        "textures": workspace / "模型" / "wilds" / texture_name,
+        "textures": workspace / TEXTURE_CACHE_DIR / "wilds" / texture_name,
         "params": workspace / ".tmp" / params_name,
         "chain": Path(stm_root) / directory / f"{base}.chain2.14",
     }

@@ -4,7 +4,7 @@
 
 转换器（convert_batch.py / bake_materials.py）要求两份预生成输入：
   1. `.tmp/mdf_<cid>[_<subdir>]_v66.json` —— 材质名 / 贴图槽 / flags
-  2. `模型/wilds/ch90_<cid>[_<subdir>]_textures/` —— 按槽路径匹配的 PNG
+  2. `texcache/wilds/ch90_<cid>[_<subdir>]_textures/` —— 按槽路径匹配的 PNG
 
 以前这两样靠 Blender 脚本 + 手工批量转换准备，只覆盖了少数模型；这里直接从
 解包目录（`Art/.../mdf2.45` + `streaming/.../textures/*.tex`）现场生成，
@@ -24,7 +24,7 @@ _TOOLS = Path(__file__).resolve().parent
 if str(_TOOLS) not in sys.path:
     sys.path.insert(0, str(_TOOLS))
 
-from wilds_layout import ch90_inputs, ch90_source_dirs, find_mdf2  # noqa: E402
+from wilds_layout import TEXTURE_CACHE_DIR, ch90_inputs, ch90_source_dirs, find_mdf2  # noqa: E402
 import mdf2json  # noqa: E402
 import convert_textures  # noqa: E402
 
@@ -62,15 +62,19 @@ def _copy_shared_pngs(tex_out, stems, workspace):
     missing = [s for s in stems if not (tex_out / (s + ".png")).is_file()]
     if not missing:
         return []
-    roots = Path(workspace) / "模型" / "wilds"
+    # 新目录优先；旧版 模型/wilds 只读兼容（已有旧缓存可直接复用共享图）
+    roots = [Path(workspace) / TEXTURE_CACHE_DIR / "wilds", Path(workspace) / "模型" / "wilds"]
     copied = []
-    if not roots.is_dir():
-        return copied
     index = {}
-    for png in roots.glob("*_textures/**/*.png"):
-        if png.parent.parent == tex_out or png.parent == tex_out:
+    for root in roots:
+        if not root.is_dir():
             continue
-        index.setdefault(png.name.lower(), png)
+        for png in root.glob("*_textures/**/*.png"):
+            if png.parent.parent == tex_out or png.parent == tex_out:
+                continue
+            index.setdefault(png.name.lower(), png)
+    if not index:
+        return copied
     for stem in missing:
         hit = index.get((stem + ".png").lower())
         if hit:
@@ -122,6 +126,17 @@ def prepare(cid, stm_root, workspace, subdir="0000", log=print, char_cls="ch90")
     # ---- 2) 贴图目录 ----
     tex_out = Path(inputs["textures"])
     have_png = tex_out.is_dir() and any(tex_out.glob("*.png"))
+    # 旧版把贴图缓存放在 模型/wilds/ 下：存在旧缓存时复制到新目录复用（不再写入旧目录）
+    legacy_tex = Path(workspace) / "模型" / "wilds" / tex_out.name
+    if not have_png and legacy_tex.is_dir() and any(legacy_tex.glob("*.png")):
+        try:
+            tex_out.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copytree(legacy_tex, tex_out, dirs_exist_ok=True)
+            report["generated"].append("textures-from-legacy")
+            log("[prep] 复用旧版贴图缓存：%s → %s" % (legacy_tex, tex_out))
+            have_png = tex_out.is_dir() and any(tex_out.glob("*.png"))
+        except OSError as exc:
+            report["warnings"].append("复用旧版贴图缓存失败：%s" % exc)
     if not have_png:
         dirs = ch90_source_dirs(cid, stm_root, subdir, char_cls)
         extra = []
