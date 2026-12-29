@@ -483,9 +483,9 @@ def extract_asset(game_dir, asset_path, out_dir):
 def kind_of(name):
     low = name.lower()
     base = low.rsplit("/", 1)[-1]
-    if low.endswith(".mod3"):
+    if low.endswith((".mod3", ".mpi")):
         return "mod3"
-    if low.endswith(".mrl3"):
+    if low.endswith((".mrl3", ".timl")):
         return "mrl3"
     if base.endswith(".tex") or ".tex." in base:
         return "tex"

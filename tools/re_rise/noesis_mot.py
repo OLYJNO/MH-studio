@@ -243,7 +243,18 @@ class Mot:
         for i, bone in enumerate(self.bones):
             self.bone_hashes[hash_wide(bone["name"])] = i
 
-    def read_frame(self, ftype, flags, unpacks):
+    @property
+    def uses_split_positions(self):
+        """仅启用已验证的 Wilds MOT 932 分支式躯干位置布局。"""
+        if self.version != 932:
+            return False
+        parent = {b["name"]: self.bones[b["parent"]]["name"] for b in self.bones
+                  if 0 <= b["parent"] < len(self.bones)}
+        return (parent.get("Hip") == "root_2" and parent.get("Chest") == "root_1"
+                and all(parent.get(n) == "root" for n in
+                        ("root_1", "root_2", "Spine0", "Spine1", "Spine2", "Spine3")))
+
+    def read_frame(self, ftype, flags, unpacks, *, split_position=False):
         bs = self.bs
         comp = flags & 0xFF000
         mx, mn = unpacks
@@ -331,6 +342,12 @@ class Mot:
                 v = bs.readUShort()
                 a = u / 0xFFFF
                 b = v / 0xFFFF
+                if split_position:
+                    # 双轴量化顺序为 XY / YZ / ZX，基值始终按 XYZ 排列。
+                    if comp == 0x46000:
+                        return (mx[2], mx[3] + mx[0] * a, mn[0] + mx[1] * b)
+                    if comp == 0x47000:
+                        return (mx[2] + mx[1] * b, mx[3], mn[0] + mx[0] * a)
                 if comp == 0x45000:      # XY
                     return (mx[0] * a + mx[2], mx[1] * b + mx[3], mn[0])
                 if comp == 0x46000:      # XZ
@@ -401,6 +418,8 @@ class Mot:
                 d = _bz(3)
                 a = ((d >> 0) & 0xFFF) / 0xFFF
                 b = ((d >> 12) & 0xFFF) / 0xFFF
+                if split_position and comp == 0x37000:  # ZX，同 0x57000
+                    return (mx[2] + mx[1] * b, mx[3], mn[0] + mx[0] * a)
                 if comp == 0x35000:      # YZ
                     return (mx[2], mx[0] * a + mx[3], mx[1] * b + mn[0])
                 if comp == 0x36000:      # XZ
@@ -420,6 +439,12 @@ class Mot:
                 return _pack(raw[0], raw[1], raw[2])
             if comp in (0x21000, 0x22000, 0x23000):
                 d = bs.readUShort()
+                # Wilds v932 单轴 Z 位移在普通骨架上也保存 XYZ 三个基值。
+                # 复用 X 基值会丢失 Tail、Blade 等骨节的静态间距。
+                if split_position or (self.version == 932 and ftype == "pos" and comp == 0x23000):
+                    xyz = list(mx[1:4])
+                    xyz[(comp - 0x21000) >> 12] += mx[0] * (d / 0xFFFF)
+                    return tuple(xyz)
                 val = mx[0] * (d / 0xFFFF) + mx[1]
                 if comp == 0x21000:
                     return (val, mx[2], mx[3])
@@ -561,6 +586,7 @@ class Mot:
         """{骨骼名: {rot: [(time, quat)], pos: [(time, vec3)]}}"""
         b, s = self.data, self.start
         h2n = {hash_wide(x["name"]): x["name"] for x in self.bones}
+        split = self.uses_split_positions
         out = {}
         for c in self.clips:
             name = h2n.get(c["hash"])
@@ -602,7 +628,8 @@ class Mot:
                     _fps = float(self.frame_rate or 30)
                     if _fps <= 0:
                         _fps = 30.0
-                    _v = self.read_frame(ftype, flags, (mx, mn))
+                    _v = self.read_frame(ftype, flags, (mx, mn),
+                                         split_position=split and ftype == "pos")
                     if _v is None:
                         # 0x0F000：用 rest 姿态兜底（保持正确姿态，避免回正/扭曲）
                         _v = _rest_q if (ftype == "rot" and _rest_q) else (0.0, 0.0, 0.0)

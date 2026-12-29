@@ -15,10 +15,33 @@
 """
 
 import json
+import re
 import struct
 import sys
 
 MDF_MAGIC = 4605005
+
+
+def is_volume_emit(row):
+    template = (row.get("mmtr") or "").replace("\\", "/").rsplit("/", 1)[-1]
+    return template.lower() == "simple_volumeblend_emit_viewoffset.mmtr"
+
+
+def is_hair_card(row):
+    """Use dedicated Hair templates only with an enabled overlay, never skin names alone."""
+    name = row.get("materialName") or row.get("name") or ""
+    if re.search(r"(?:^|_)(?:hair|feather[0-9]*)(?:_|$)", name, re.I):
+        return True
+    # Keep shell fur on its separate binary coverage path.
+    return ("fur" not in name.lower()
+            and (row.get("props") or {}).get("UseHairOverMap") == 1
+            and (row.get("mmtr") or "").lower().endswith("base_atos_fx_vfx_hair.mmtr"))
+
+
+def hair_over_color(row, path):
+    """Shared UV and tint gate for non-placeholder HairOverMap colour textures."""
+    return (is_hair_card(row) and (row.get("props") or {}).get("UseHairOverMap") == 1
+            and bool(re.search(r"_alb[ad]?\.(?:tex|png)$", path or "", re.I)))
 
 _FLAG_BITS = (
     "BaseTwoSideEnable", "BaseAlphaTestEnable", "ShadowCastDisable", "VertexShaderUsed",
@@ -150,8 +173,14 @@ def read_mdf2(path):
             if h_off + 24 > len(b):
                 break
             pname = _utf16(b, _u64(b, h_off))
-            poff = _i32(b, h_off + 12)
-            pcount = _u16(b, h_off + 16)
+            if version in (23, 45):
+                # 名称指针后有两个哈希。+12 是第二个哈希，并非值偏移。
+                poff, pcount = struct.unpack_from("<IH", b, h_off + 16)
+                if not (0 < pcount <= 16 and poff + 4 * pcount <= prop_block):
+                    continue
+            else:
+                poff = _i32(b, h_off + 12)
+                pcount = _u16(b, h_off + 16)
             if not pname or poff < 0:
                 continue
             voff = prop_data + poff
@@ -168,6 +197,11 @@ def read_mdf2(path):
             item["flags"] = decode_flags(flags_raw)
         item["shaderType"] = shader_type
         item["propBlockSize"] = prop_block
+        if is_volume_emit(item):
+            # Preserve exact float bits as well as the readable, rounded vectors.
+            item["flagsRaw"] = flags_raw
+            if 0 <= prop_block <= len(b) - prop_data:
+                item["parameterBlockHex"] = b[prop_data:prop_data + prop_block].hex()
         out.append(item)
     return out
 
@@ -181,7 +215,11 @@ def bake_json(rows):
     退回按材质名判断。保留 read_mdf2 的 flags 供诊断，但不让它进入自动准备。
     """
     return [{"name": row["name"], "mmtr": row["mmtr"], "tex": row["tex"],
-             "flags": {}, "props": row["props"]} for row in rows]
+             **({"mhwsVolumeEmission": row} if is_volume_emit(row) else {}),
+             # 直接采用新解析出的 MetalParam 会改变眼睛等无关材质。
+             # 自动烘焙保留原有材质参数表，完整属性仍可通过 read_mdf2 读取。
+             "flags": {}, "props": {k: v for k, v in row["props"].items()
+                                     if k != "MetalParam"}} for row in rows]
 
 
 def main(argv):

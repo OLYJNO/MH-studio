@@ -393,6 +393,134 @@ def rewrite_bone_rest(g, mot, accs, views, bin_data):
     print("   [retarget] 骨骼 rest ← mot 绑定姿势：%d 关节；inverseBind 已重算" % changed)
 
 
+def _split_spine_subframes(tracks, fps):
+    """对分支脊柱的弦长误差和反向旋转弧补采样，保留源帧。"""
+    names = ("Hip", "Spine0", "Spine1", "Spine2", "Spine3", "Chest", "root_2", "root_1")
+    if not all(tracks.get(n, {}).get("pos") and tracks[n].get("rot") for n in names):
+        return tracks
+
+    def sample(keys, times, rotation=False):
+        t, values = zip(*keys)
+        values = np.asarray(values)
+        if not rotation:
+            return np.stack([np.interp(times, t, v) for v in values.T], axis=1)
+        # 和 glTF LINEAR 的最短弧四元数插值一致，输出局部旋转矩阵。
+        t = np.asarray(t)
+        j = np.searchsorted(t, times).clip(0, len(t) - 1)
+        i = (j - 1).clip(0)
+        u = ((times - t[i]) / np.maximum(t[j] - t[i], 1e-12)).clip(0, 1)[:, None]
+        a, b = values[i], values[j]
+        dot = (a * b).sum(axis=1, keepdims=True)
+        b = np.where(dot < 0, -b, b)
+        angle = np.arccos(np.abs(dot).clip(0, 1))
+        # sin(kθ)/sin(θ)，在 θ=0 时极限为 k。
+        def weight(k):
+            return k * np.sinc(k * angle / np.pi) / np.sinc(angle / np.pi)
+        q = a * weight(1 - u) + b * weight(u)
+        q /= np.maximum(np.linalg.norm(q, axis=1, keepdims=True), 1e-12)
+        x, y, z, w = q.T
+        return np.stack((1-2*(y*y+z*z), 2*(x*y+z*w), 2*(x*z-y*w),
+                         2*(x*y-z*w), 1-2*(x*x+z*z), 2*(y*z+x*w),
+                         2*(x*z+y*w), 2*(y*z-x*w), 1-2*(x*x+y*y)), axis=1).reshape(-1, 3, 3)
+
+    def pose(times):
+        p = np.stack([sample(tracks[n]["pos"], times) for n in names], axis=1)
+        r = np.stack([sample(tracks[n]["rot"], times, True) for n in names], axis=1)
+        # 在共同的 root 空间测量。Hip 和 Chest 各自还有一层父骨。
+        p[:, (0, 5)] = p[:, 6:] + (r[:, 6:] @ p[:, (0, 5), :, None])[..., 0]
+        r[:, (0, 5)] = r[:, 6:] @ r[:, (0, 5)]
+        return p, r
+
+    end = max(keys[-1][0] for n in names for keys in (tracks[n]["pos"], tracks[n]["rot"]))
+    if not 1 <= end * fps <= 10000:
+        return tracks
+    grid = np.arange(round(end * fps) + 1) / fps
+    p, r = pose(grid)
+    mid, mid_r = pose((grid[1:] + grid[:-1]) * .5)
+    links = np.diff(p[:, :6], axis=1)
+    lengths = np.linalg.norm(links, axis=2)
+    target = (lengths[1:] + lengths[:-1]) * .5
+    actual = np.linalg.norm(np.diff(mid[:, :6], axis=1), axis=2)
+    # 偏离相邻源帧长度均值超过 0.5% 才细分。避免向普通动作追加密集轨道。
+    stretch = (np.abs(actual - target) > .005 * np.maximum(target, 1e-6)).any(axis=1)
+
+    # 接近半圈时各骨的最短弧可能反向。只处理两端相对姿态接近、
+    # 中点却离两端都超过 90° 的骨段。trace(A.T @ B) = 1 + 2 cos θ。
+    def relative(m):
+        return m[:, :5].swapaxes(-1, -2) @ m[:, 1:6]
+
+    def trace_delta(a, b):
+        return (a * b).sum(axis=(-1, -2))
+
+    rel, half = relative(r), relative(mid_r)
+    twist = ((trace_delta(rel[:-1], rel[1:]) > 1)
+             & (trace_delta(rel[:-1], half) < 1)
+             & (trace_delta(rel[1:], half) < 1)).any(axis=1)
+    # 不覆盖区间内已有的源旋转关键帧。
+    if twist.any():
+        for name in names:
+            for t, _ in tracks[name]["rot"]:
+                frame = t * fps
+                if 0 <= frame < len(twist) and abs(frame - round(frame)) > 1e-5:
+                    twist[int(frame)] = False
+    bad = np.flatnonzero(stretch | twist)
+    # 对异常超长、持续剧烈跳变的轨道保留原采样，限制额外内存和文件增长。
+    if not len(bad) or len(bad) > 512:
+        return tracks
+
+    # 在各段起点的旋转空间内插值骨段向量，代替对两端位置分别画直线。
+    local = (r[:, :5].swapaxes(-1, -2) @ links[..., None])[..., 0]
+    steps = 24
+    i = np.repeat(bad, steps - 1)
+    u = np.tile(np.arange(1, steps) / steps, len(bad))
+    times = (i + u) / fps
+    q, rot = pose(times)
+    # 从 Spine2 向两端逐段插值相对姿态，位置重建也使用同一组旋转。
+    corrected = np.flatnonzero(twist[i])
+    for j in corrected:
+        for parent, child in ((3, 2), (2, 1), (1, 0), (3, 4), (4, 5)):
+            k = min(parent, child)
+            a = _quat_from_mat3(rel[i[j], k])
+            b = _quat_from_mat3(rel[i[j] + 1, k])
+            delta = _mat3_from_q(slerp_q(a, b, u[j]))
+            rot[j, child] = rot[j, parent] @ (delta if child > parent else delta.T)
+    offsets = local[i] + u[:, None, None] * (local[i+1] - local[i])
+    # Hip 并非总指向 Spine0。局部方向也会变化，长度独立按两端源值插值。
+    size = np.linalg.norm(offsets, axis=2)
+    desired = lengths[i] + u[:, None] * (lengths[i+1] - lengths[i])
+    offsets *= np.divide(desired, size, out=np.ones_like(size), where=size > 1e-8)[..., None]
+    segments = (rot[:, :5] @ offsets[..., None])[..., 0]
+    points = np.zeros_like(q[:, :6])
+    points[:, 1:] = np.cumsum(segments, axis=1)
+    points += (q[:, :6] - points).mean(axis=1, keepdims=True)
+    points[:, (0, 5)] = (rot[:, 6:].swapaxes(-1, -2)
+                         @ (points[:, (0, 5)] - q[:, 6:])[..., None])[..., 0]
+
+    # 稀疏通道也要补上区间端点，否则新增采样会影响相邻未修正的帧。
+    ends = np.unique(np.r_[bad, bad + 1])
+    result = dict(tracks)
+    for k, name in enumerate(names[:6]):
+        keys = tracks[name]["pos"]
+        merged = dict(zip(grid[ends], sample(keys, grid[ends])))
+        merged.update(zip(times, points[:, k]))
+        merged.update(keys)
+        result[name] = dict(tracks[name], pos=sorted(merged.items()))
+        if len(corrected) and k != 3:
+            keys = tracks[name]["rot"]
+            local_rot = rot[corrected, k]
+            if k in (0, 5):
+                parent = 6 if k == 0 else 7
+                local_rot = rot[corrected, parent].swapaxes(-1, -2) @ local_rot
+            bounds = grid[np.flatnonzero(np.r_[twist, False] | np.r_[False, twist])]
+            rotations = {t: qconj(_quat_from_mat3(m))
+                         for t, m in zip(bounds, sample(keys, bounds, True))}
+            rotations.update((t, qconj(_quat_from_mat3(m)))
+                             for t, m in zip(times[corrected], local_rot))
+            rotations.update(keys)
+            result[name]["rot"] = sorted(rotations.items())
+    return result
+
+
 def build(glb, out_path, jobs, options):
     g, bin_data = read_glb(glb)
     nodes = g["nodes"]
@@ -407,20 +535,6 @@ def build(glb, out_path, jobs, options):
     rest = {b["name"]: b["rot"] for b in mot.bones}  # 局部 rest（motlist）
     bone_parent = {b["name"]: (mot.bones[b["parent"]]["name"] if b["parent"] >= 0 else None) for b in mot.bones}
     rest_pos = {b["name"]: b["pos"][:3] for b in mot.bones}
-    # 分节长身躯海龙种（0046 海龙 / 0151 沙海龙等）：骨架不是 Hip→Spine 连续链，
-    # 而是 root 直接挂 Spine0..3，另有两个分支 root_2→Hip、root_1→Chest。
-    # 这类 rig 的 mot 位置轨道是「收缩后的绝对位置」；按普通骨架直接写入会
-    # 让头尾向中间挤（0046 样本头尾缩短约 16%，Hip 从 2.07m 落到 0.03m）。
-    # 参考正常的 0082（Hip→Spine 链）：位置应以 GLB 绑定骨架为基准，只叠加
-    # 每段动画相对自己首帧的位移增量。旋转仍走默认的 mot 绝对局部旋转。
-    flat_spine_rig = (
-        "root_1" in rest and "root_2" in rest
-        and bone_parent.get("Spine0") == "root"
-        and bone_parent.get("Spine1") == "root"
-        and bone_parent.get("Hip") == "root_2"
-    )
-    if flat_spine_rig:
-        print("   [skeleton] 分节长身躯 rig：位置用 GLB rest + (mot 首帧位移增量)，保留绝对旋转")
     if len(bin_data) % 4:
         bin_data += b"\x00" * (4 - len(bin_data) % 4)
     views = g.setdefault("bufferViews", [])
@@ -487,6 +601,17 @@ def build(glb, out_path, jobs, options):
             _bone_parent = {b["name"]: (_mot.bones[b["parent"]]["name"] if b["parent"] >= 0 else None)
                             for b in _mot.bones}
             _rest_pos = {b["name"]: b["pos"][:3] for b in _mot.bones}
+        # 每个 clip 单独判定。分支式躯干的首帧已有姿态，逐骨归零会破坏段间相对位置。
+        split_positions = _mot.uses_split_positions
+        if split_positions and not (options.lock_hip_y or options.hip_y_relative
+                                    or options.bone_rest_fix or options.bake_root_rot_to_hip
+                                    or options.lock_hip_yaw or options.strip_hip_rot
+                                    or options.spine_gain != 1.0):
+            _tracks = _split_spine_subframes(_tracks, float(_mot.frame_rate or 60))
+        flat_spine_rig = ("root_1" in _rest and "root_2" in _rest
+                          and _bone_parent.get("Spine0") == "root"
+                          and _bone_parent.get("Spine1") == "root"
+                          and _bone_parent.get("Hip") == "root_2")
         channels, samplers = [], []
         # --bake-root-rot-to-hip：预取本 clip 的 root 旋转帧（resample 后），供 Hip 烘焙用
         _root_rot_frames = None
@@ -636,23 +761,9 @@ def build(glb, out_path, jobs, options):
                     tr["pos"] = frames
                     print("   [hip] %-22s 锁定水平（原跨度 x=%.2f z=%.2f）"
                           % (_label, max(xs) - min(xs), max(zs) - min(zs)))
-                if frames and any(abs(v) > 1e-6 for t, f in frames for v in f):
-                    # mot 的 pos 本身就是「相对父骨的局部位置」，不是绝对世界坐标，
-                    # 所以**不能**再减父骨（之前减了父骨，位置被算错 → 拉伸 + 抖动）。
-                    # 判据：把动画 pos 均值与各骨骼自己的 rest 局部位置比，
-                    # 10 根骨骼里 8 根都是「交换 y/z 后最接近 rest」：
-                    #   Spine0 rest=(+0.014,+0.100,+0.591)  动画=(+0.173,+0.600,+0.015)
-                    #   → 交换 y/z 得 (+0.173,+0.015,+0.600)，z 几乎与 rest 一致。
-                    # 而「减父骨」会把它变成两者相减，量级和方向都错。
-                    # mot 的 pos 是 mot 骨架里「相对父骨的局部位置」，而 glb 绑定姿势
-                    # 的 rest 与之不同（实测 Hip: mot rest Y=1.821 / glb rest Y=2.070，
-                    # 差 0.249；Spine2 差 0.372）。直接写 mot 值 = 所有骨骼相对绑定姿势
-                    # 整体偏移 → 腹部/尾巴沉到地面以下约 1 米（不是动画本身的问题）。
-                    # 这里只写「相对 mot rest 的增量」：
-                    #     glb_translation = glb_rest + (mot_anim - mot_rest)
-                    # root 例外：它的通道是世界坐标（前面已相对化），rest 是 (0,0,1.5)，
-                    # 再叠 1.5 米水平位移会破坏「从原点起步」的约定。
-                    if flat_spine_rig and bone_name != "root":
+                if frames and (split_positions or any(abs(v) > 1e-6 for t, f in frames for v in f)):
+                    # 显式零位移同样有效。只对未验证的旧布局保留首帧偏移兼容路径。
+                    if flat_spine_rig and not split_positions and bone_name != "root":
                         g_rp = glb_rest_pos.get(bone_name)
                         if g_rp is not None and frames:
                             p0 = frames[0][1]

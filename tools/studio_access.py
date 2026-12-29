@@ -190,6 +190,7 @@ POST_SCOPES = {
     "/api/convert-ch90": {"dir": "read-dir"},
     "/api/ctc": {"ctc": "read-file", "model": "read-file", "out": "write-file"},
     "/api/rise-convert": {"mesh": "read-file", "mdf": "read-file", "texRoot": "read-dir",
+                         "riseGame": "read-dir", "riseExtract": "write-dir",
                          "motlist": "read-file", "physics": "read-file", "out": "write-file"},
     "/api/concat-anim": {"base": "read-file", "out": "write-file"},
     "/api/export-anim": {"base": "read-file", "out": "write-file"},

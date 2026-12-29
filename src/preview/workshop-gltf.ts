@@ -1,7 +1,7 @@
 import type { BufferGeometry, Material, Object3D, Skeleton, Texture } from 'three'
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js'
 
-function resourcesOf(model: GLTF | null) {
+function resourcesOf(model: GLTF | null, environment: Texture | null = null) {
   const geometries = new Set<BufferGeometry>()
   const materials = new Set<Material>()
   const textures = new Set<Texture>()
@@ -9,7 +9,8 @@ function resourcesOf(model: GLTF | null) {
   const bitmaps = new Set<ImageBitmap>()
   const textureOf = (value: unknown): void => {
     const texture = value as Texture | undefined
-    if (!texture?.isTexture) return
+    // A model may borrow the viewer’s PMREM texture for local reflections.
+    if (!texture?.isTexture || texture === environment) return
     textures.add(texture)
     const data = texture.source.data as unknown
     for (const image of Array.isArray(data) ? data : [data]) {
@@ -32,9 +33,11 @@ function resourcesOf(model: GLTF | null) {
 }
 
 /** Release resources owned by a parsed workshop GLB, including its unused scenes. */
-export function releaseWorkshopGltf(model: GLTF, retained: GLTF | null = null): void {
+export function releaseWorkshopGltf(
+  model: GLTF, retained: GLTF | null = null, environment: Texture | null = null,
+): void {
   if (model === retained) return
-  const owned = resourcesOf(model)
+  const owned = resourcesOf(model, environment)
   const live = resourcesOf(retained)
   for (const geometry of owned.geometries) if (!live.geometries.has(geometry)) geometry.dispose()
   for (const material of owned.materials) if (!live.materials.has(material)) material.dispose()

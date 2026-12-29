@@ -16,7 +16,7 @@
        × ColorLayer_G (0.863,0.820,0.596)  mask = ColL_MSK4.G
        × ColorLayer_B (0.557,0.475,0.784)  mask = ColL_MSK4.B
        × ColorLayer_A (0.678,0.569,0.412)  mask = ColL_MSK4.A
-  HairOver（仅 Fur）需要 UV1 采样，当前合成流程只处理 UV0，因此不叠加 HairOver
+  HairOver 在第二套 UV 上采样，以线性顶点色与 UV0 底色相乘
   alpha = ATOS.R（Fur 用二值遮罩 GREATER_THAN(ATOS.R, 0.5)）
   metallic = 0（MetalParam=0）
   roughness = NRRO.R
@@ -29,9 +29,9 @@
 import io
 import json
 import os
-import re
 import struct
 import sys
+from mdf2json import hair_over_color, is_hair_card, is_volume_emit
 import tempfile
 from pathlib import Path
 
@@ -305,9 +305,14 @@ def write_glb(g, bd, p):
     write_aligned_glb(g, bd, p)
 
 
-def add_png(g, bd, name, arr, mode="RGB"):
+def add_png(g, bd, name, arr, mode="RGB", *, limit=0):
     buf = io.BytesIO()
-    Image.fromarray(arr, mode).save(buf, "PNG")
+    image = Image.fromarray(arr, mode)
+    # Filter the finished maps, never the packed source channels. RGBA here
+    # carries real coverage, so Pillow's premultiplied filtering is appropriate.
+    if limit and max(image.size) > limit:
+        image.thumbnail((limit, limit), Image.Resampling.LANCZOS)
+    image.save(buf, "PNG")
     data = buf.getvalue()
     off = len(bd)
     if off % 4:
@@ -322,6 +327,78 @@ def add_png(g, bd, name, arr, mode="RGB"):
     return len(g["images"]) - 1
 
 
+def apply_hair_over(g, bd, material, path):
+    """保留 UV0 的底色和透明度，用标准 glTF 顶点色近似 UV1 的低频染色。"""
+    with Image.open(path) as image:
+        tex = srgb_to_linear(image.convert("RGB"))
+    h, w = tex.shape[:2]
+    for mesh in g.get("meshes", []):
+        for prim in mesh["primitives"]:
+            attrs = prim["attributes"]
+            if prim.get("material") != material or "TEXCOORD_1" not in attrs or "COLOR_0" in attrs:
+                continue
+            acc = g["accessors"][attrs["TEXCOORD_1"]]
+            if acc["componentType"] != 5126 or acc["type"] != "VEC2" or "sparse" in acc:
+                continue
+            view = g["bufferViews"][acc["bufferView"]]
+            n = acc["count"]
+            if n != g["accessors"][attrs["POSITION"]]["count"]:
+                continue
+            offset = view.get("byteOffset", 0) + acc.get("byteOffset", 0)
+            uv = np.ndarray((n, 2), "<f4", buffer=bd, offset=offset,
+                            strides=(view.get("byteStride", 8), 4)).copy()
+            if not np.isfinite(uv).all():
+                continue
+            xy = (uv % 1) * [w, h] - .5
+            ij = np.floor(xy).astype(int)
+            x, y = ij.T
+            u, v = (xy - ij).T[..., None]
+            top = tex[y % h, x % w] * (1-u) + tex[y % h, (x+1) % w] * u
+            bot = tex[(y+1) % h, x % w] * (1-u) + tex[(y+1) % h, (x+1) % w] * u
+            colors = (top * (1-v) + bot * v).astype("<f4")
+            bd.extend(bytes(-len(bd) % 4))
+            g["bufferViews"].append({"buffer": 0, "byteOffset": len(bd),
+                                     "byteLength": colors.nbytes, "target": 34962})
+            bd.extend(colors.tobytes())
+            attrs["COLOR_0"] = len(g["accessors"])
+            g["accessors"].append({"bufferView": len(g["bufferViews"]) - 1,
+                                   "componentType": 5126, "count": n, "type": "VEC3"})
+
+
+COLOR_SLOTS = ("BaseDielectricMap", "BaseAlphaMap", "FakeSphere_ALBAMap",
+               "MultiBlend_ALBDMap")
+
+
+def missing_color_fallback(mat, cfg, tex, find):
+    """Return a neutral image only when a real cutout mask needs baking."""
+    refs = {slot: tex[slot] for slot in COLOR_SLOTS if tex.get(slot)
+            and not os.path.basename(tex[slot]).lower().startswith("null")}
+    name = mat["name"].lower()
+    overlay = is_volume_emit(cfg) or any(s in name for s in (
+        "eye_lens", "eyelens", "eye_cover", "eyecover", "eyeline", "eye_line",
+        "cornea", "tear", "inneremit", "_wet"))
+    pbr = mat["pbrMetallicRoughness"]
+    pbr.pop("baseColorTexture", None)
+    mat.pop("alphaCutoff", None)
+    if refs:
+        mat.setdefault("extras", {})["mhwsMissingBaseColor"] = refs
+        print("[missing base color]", mat["name"], *refs.values())
+    # Preserve the existing untextured effects and lenses. A missing file
+    # for a declared surface texture is not evidence of transparency.
+    if not refs or overlay:
+        pbr.update(baseColorFactor=[1., 1., 1., 0.06], metallicFactor=0., roughnessFactor=0.1)
+        mat["alphaMode"] = "BLEND"
+        return None
+    mat.pop("alphaMode", None)
+    pbr.pop("baseColorFactor", None)
+    mask = find(tex.get("AlphaTranslucentOcclusionSSSMap"))
+    if mask and mask.lower().endswith("_atos.png") and (is_hair_card(cfg) or "fur" in name):
+        with Image.open(mask) as image:
+            return Image.new("RGB", image.size, (128, 128, 128))
+    pbr.update(baseColorFactor=[0.22, 0.22, 0.22, 1.], metallicFactor=0., roughnessFactor=1.)
+    return None
+
+
 def main():
     if len(sys.argv) < 5:
         print(__doc__)
@@ -330,6 +407,9 @@ def main():
     if same_output(src, out) or same_output(mdf_json, out):
         raise ValueError("材质输出不能覆盖源文件")
     with_dirty = "--clean" not in sys.argv
+    limit = int(sys.argv[sys.argv.index("--tex-size")+1]) if "--tex-size" in sys.argv else 0
+    if not 0 <= limit <= 4096:
+        raise ValueError("贴图长边上限应为 0 至 4096")
 
     g, bd = read_glb(src)
     # 有些 base glb 没有 samplers 数组，但 texture 会引用 sampler:0
@@ -362,9 +442,19 @@ def main():
         return files.get(key)
 
     def load(p, w, h, mode="RGBA"):
-        im = Image.open(p)
+        # ATOS and NRRO store independent channels, including alpha.
+        with Image.open(p) as src:
+            im = src.convert(mode)
+            # Older texconv caches tagged hair data maps as sRGB. Invert
+            # just RGB before filtering. The independent alpha was linear.
+            stem = Path(p).stem.lower()
+            if ("srgb" in src.info and stem.endswith(("_atos", "_nrro"))
+                    and ("hair" in stem or "_ho_" in stem)):
+                lut = np.rint(255 * srgb_to_linear(np.arange(256))).astype(int).tolist()
+                im = im.point(lut * 3 + list(range(256)))
         if im.size != (w, h):
-            im = im.resize((w, h), Image.BILINEAR)
+            im = Image.merge(mode, [band.resize((w, h), Image.BILINEAR)
+                                    for band in im.split()])
         return np.array(im.convert(mode), dtype=np.float32)
 
     # 材质名 -> ColL_MSK4（去掉 _ALP 后找同族；找不到就用自己的前缀）
@@ -382,7 +472,7 @@ def main():
         return colls.get(base + "_coll_msk4")
 
     done = 0
-    for mat in g.get("materials", []):
+    for material_index, mat in enumerate(g.get("materials", [])):
         mn = mat.get("name") or ""
         cfg = mats.get(mn)
         if not cfg:
@@ -399,8 +489,7 @@ def main():
         # BaseDielectricMap，它们用 FakeSphere_ALBAMap（眼球球面贴图）或
         # BaseAlphaMap。不兜底就会变成白模。
         alb_p = None
-        for slot in ("BaseDielectricMap", "BaseAlphaMap", "FakeSphere_ALBAMap",
-                     "MultiBlend_ALBDMap"):
+        for slot in COLOR_SLOTS:
             cand = find(tex.get(slot))
             if cand and "nullgray" not in os.path.basename(cand).lower():
                 alb_p = cand
@@ -433,20 +522,10 @@ def main():
                         tex.setdefault("NormalRoughnessOcclusionMap",
                                        ft.get("NormalRoughnessOcclusionMap", ""))
                         break
-        if not alb_p:
-            # 没有任何可用颜色贴图（eye_lens / eye_line 这类透明镜片，
-            # 所有贴图槽都是 NullBlack/NullGray）-> 设为近乎透明的玻璃，
-            # 否则 glTF 默认不透明会显示成白模。
-            pbr0 = mat.setdefault("pbrMetallicRoughness", {})
-            pbr0["baseColorFactor"] = [1.0, 1.0, 1.0, 0.06]
-            pbr0["metallicFactor"] = 0.0
-            pbr0["roughnessFactor"] = 0.1
-            mat["alphaMode"] = "BLEND"
-            mat.pop("alphaCutoff", None)
+        base_img = Image.open(alb_p) if alb_p else missing_color_fallback(mat, cfg, tex, find)
+        if base_img is None:
             done += 1
             continue
-
-        base_img = Image.open(alb_p)
         # ⚠️ 2026-11-17 修：壳毛（shellfur）**不要**用 FurFlowMap 当 baseColor。
         # FurFlowMap 是「毛发流动方向」的向量图（RGB 编码方向），不是颜色 ——
         # 拿它当 baseColor 烘焙出来就是一张彩虹渐变（用户截图：整个壳毛网格红/绿/紫）。
@@ -507,9 +586,16 @@ def main():
                     cf = np.array(color, np.float32)[None, None, :]
                     base = base * (1.0 - m + m * cf)
 
-        # 2) HairOver（仅 Fur）：HairOverMap 在 UV1，而 baseColor 在 UV0，布局不同。
-        #    当前按 UV0 合成，不叠加 HairOver；Fur 仍走下面的 ALBD 路径输出。
-        #    若日后接入 UV1 采样，可在这里补回 HairOver。
+        # 2) 旧缓存缺少开关时，只识别实际的 HO 颜色贴图，排除占位纹理。
+        ho = find(tex.get("HairOverMap"))
+        use_ho = (cfg.get("props") or {}).get("UseHairOverMap")
+        # HairOver colours use UV1. Coverage comes separately from ATOS on UV0.
+        card = is_hair_card(cfg)
+        ho_name = os.path.basename(ho).lower() if ho else ""
+        legacy_fur = "fur" in mn.lower() and "_ho_alba" in ho_name and use_ho in (None, 1)
+        card_tint = hair_over_color(cfg, ho_name)
+        if ho and (legacy_fur or card_tint):
+            apply_hair_over(g, bd, material_index, ho)
         # 线性 -> sRGB 输出（glTF 的 baseColorTexture 是 sRGB）
         # 亮度自适应（通解，不逐模型调参；增益见模块级 BRIGHTNESS_GAIN，经验值）：
         #   eye：单独处理（ALBD 极暗，亮部靠金属反射）
@@ -544,7 +630,13 @@ def main():
         alpha_test = int(flags.get("AlphaTestEnable", 0) or 0) == 1
         base_alpha_test = int(flags.get("BaseAlphaTestEnable", 0) or 0) == 1
         name_l = mn.lower()
-        if "fur" in name_l:
+        # Wilds bake JSON deliberately omits unreliable MDF flags. Only
+        # restore cutouts on cards with a real ATOS map, never placeholder maps.
+        card_mask = (card and atos_p and tex.get("AlphaTranslucentOcclusionSSSMap")
+                     and os.path.basename(atos_p).lower().endswith("_atos.png"))
+        if card_mask:
+            alpha_mode = "MASK"
+        elif "fur" in name_l:
             alpha_mode = "MASK"          # Blender: GREATER_THAN(ATOS.R,0.5)
         elif "cornea" in name_l or "eyeline" in name_l:
             alpha_mode = "BLEND"
@@ -559,14 +651,19 @@ def main():
 
         if alpha_mode != "OPAQUE" and atos_p:
             a0 = load(atos_p, W, H)[:, :, 0] / 255.0
-            if alpha_mode == "MASK":
+            if card_mask:
+                # Retain fractional coverage through mip generation. Let the
+                # renderer apply the per-material threshold, not a baked 0.5.
+                ref = (cfg.get("props") or {}).get("AlphaTest_Ref")
+                mat["alphaCutoff"] = float(ref) if isinstance(ref, (int, float)) and 0 < ref < 1 else 0.5
+            elif alpha_mode == "MASK":
                 a0 = np.where(a0 > 0.5, 1.0, 0.0)
                 mat["alphaCutoff"] = 0.5
             mat["alphaMode"] = alpha_mode
             arr = np.dstack([rgb, (np.clip(a0, 0, 1) * 255).astype(np.uint8)])
-            idx = add_png(g, bd, mn + "_baked", arr, "RGBA")
+            idx = add_png(g, bd, mn + "_baked", arr, "RGBA", limit=limit)
         else:
-            idx = add_png(g, bd, mn + "_baked", rgb, "RGB")
+            idx = add_png(g, bd, mn + "_baked", rgb, "RGB", limit=limit)
             mat.pop("alphaMode", None)
             mat.pop("alphaCutoff", None)
 
@@ -605,7 +702,7 @@ def main():
             mr = np.dstack([np.zeros((H, W), np.uint8),
                             rough.astype(np.uint8),
                             np.zeros((H, W), np.uint8)])
-            mi = add_png(g, bd, mn + "_mr", mr, "RGB")
+            mi = add_png(g, bd, mn + "_mr", mr, "RGB", limit=limit)
             g.setdefault("textures", []).append({"source": mi, "sampler": 0})
             pbr["metallicRoughnessTexture"] = {"index": len(g["textures"]) - 1}
 
@@ -635,11 +732,19 @@ def main():
             # 降采样：法线原尺寸 1024x2048 时每张 3.8~4.4MB，是 glb 体积主因。
             # 法线以低频信息为主，缩一半几乎无观感损失，体积降到 ~1/4。
             nrm_img = Image.fromarray(nrm)
-            if nrm_img.width > 512:
+            halve = nrm_img.width > 512 and "--full-normal" not in sys.argv
+            if limit and max(nrm_img.size) > limit and (not halve or limit <= max(nrm_img.size) // 2):
+                # One filter pass, then restore unit vectors after averaging.
+                nrm_img.thumbnail((limit, limit), Image.Resampling.LANCZOS)
+                vectors = np.asarray(nrm_img, dtype=np.float32) / 127.5 - 1
+                lengths = np.linalg.norm(vectors, axis=2, keepdims=True)
+                vectors /= np.maximum(lengths, 1e-6)
+                nrm = np.rint((vectors + 1) * 127.5).clip(0, 255).astype(np.uint8)
+            elif halve:
                 nrm_img = nrm_img.resize(
-                    (nrm_img.width // 2, nrm_img.height // 2), Image.LANCZOS)
+                    (nrm_img.width // 2, max(1, nrm_img.height // 2)), Image.LANCZOS)
                 nrm = np.array(nrm_img, dtype=np.uint8)
-            ni = add_png(g, bd, mn + "_nrm", nrm, "RGB")
+            ni = add_png(g, bd, mn + "_nrm", nrm, "RGB", limit=limit)
             g.setdefault("textures", []).append({"source": ni, "sampler": 0})
             mat["normalTexture"] = {"index": len(g["textures"]) - 1}
             mat["normalTexture"]["scale"] = 1.0 if "eye" in mn.lower() else 0.5
@@ -647,10 +752,7 @@ def main():
             # AO：Blender 的 AmbientOcclusion 节点是**屏幕空间**遮蔽（压暗鳍片/缝隙），
             # glTF 没有等价物 -> 用 NRRO 的 B 通道做**大半径模糊**得到低频遮蔽图，
             # 接到 occlusionTexture。直接用心跳般的 B 通道会带鳞片噪点，必须模糊。
-            ao_src = np.array(Image.open(nrro_p).convert("RGBA"), dtype=np.float32)
-            if ao_src.shape[1] != W or ao_src.shape[0] != H:
-                ao_src = np.array(Image.fromarray(ao_src.astype(np.uint8)).resize(
-                    (W, H), Image.BILINEAR), dtype=np.float32)
+            ao_src = nrro_rgba
             ao = ao_src[:, :, 2] / 255.0
             # 降采样 -> 模糊 -> 放回（等价大半径模糊，速度快）
             sw = max(8, W // 64)
@@ -669,7 +771,7 @@ def main():
             ao_full = np.array(ao_small.resize((W, H), Image.BICUBIC), dtype=np.uint8)
             ao_rgb = np.dstack([ao_full, ao_full, ao_full])
             if "eye" not in mn.lower():
-                ai = add_png(g, bd, mn + "_ao", ao_rgb, "RGB")
+                ai = add_png(g, bd, mn + "_ao", ao_rgb, "RGB", limit=limit)
                 g.setdefault("textures", []).append({"source": ai, "sampler": 0})
                 mat["occlusionTexture"] = {"index": len(g["textures"]) - 1}
                 mat["occlusionTexture"]["strength"] = 0.6
@@ -701,6 +803,12 @@ def main():
         pbr["baseColorTexture"] = {"index": len(g["textures"]) - 1}
         done += 1
 
+    # After both normal baking and the no-albedo fallback, keep effect data
+    # separate from PBR parameters. Visibility belongs to the preview only.
+    for mat in g.get("materials", []):
+        cfg = mats.get(mat.get("name"))
+        if cfg and is_volume_emit(cfg):
+            mat.setdefault("extras", {})["mhwsVolumeEmission"] = cfg.get("mhwsVolumeEmission", cfg)
     g["buffers"] = [{"byteLength": len(bd)}]
     write_glb(g, bd, out)
     print("materials processed: %d (%s) -> %s"

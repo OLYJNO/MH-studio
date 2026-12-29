@@ -97,8 +97,36 @@ def run(desc, args):
     return r.returncode == 0
 
 
+def _volume_metadata(mdf, work, stm_root, cid, subdir, char_cls):
+    """Upgrade legacy bake data in staging without changing the user's cache."""
+    import json
+    import mdf2json
+    from wilds_layout import find_mdf2
+
+    rows = json.loads(Path(mdf).read_text(encoding="utf-8"))
+    missing = [r for r in rows if mdf2json.is_volume_emit(r) and not r.get("mhwsVolumeEmission")]
+    if not missing:
+        return mdf
+    try:
+        source = find_mdf2(stm_root, cid, subdir, char_cls)
+        originals = {r["name"]: r for r in mdf2json.read_mdf2(str(source))
+                     if mdf2json.is_volume_emit(r)} if source else {}
+    except (OSError, ValueError, IndexError) as exc:
+        print(f"[prep] 无法补全体积发光参数，保留已有缓存数据：{exc}", flush=True)
+        return mdf
+    for row in missing:
+        name = row.get("materialName") or row.get("name")
+        if name in originals:
+            row["mhwsVolumeEmission"] = originals[name]
+        else:
+            print(f"[prep] {name} 缺少原始体积发光参数，仅保留已有缓存数据", flush=True)
+    staged = work / "volume-mdf.json"
+    staged.write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
+    return staged
+
+
 def convert(cid, physics=True, suffix="", data_root=DATA_ROOT_DEFAULT, *, workspace=ROOT, output_dir=None,
-            subdir="0000", char_cls="ch90"):
+            subdir="0000", char_cls="ch90", tex_size=0, full_normal=False):
     """转换一个 Wilds 角色模型（ch90 / ch91 / ch07 …）→ 成功返回最终 glb 路径，失败返回 None。"""
     if not cid.isascii() or not cid.isdigit() or any(char in suffix for char in '/\\:'):
         raise ValueError(f"无效模型 ID 或输出后缀：{cid!r}, {suffix!r}")
@@ -113,7 +141,7 @@ def convert(cid, physics=True, suffix="", data_root=DATA_ROOT_DEFAULT, *, worksp
         cand = Path(data_root) / "natives" / "STM"
         stm_root = cand if cand.is_dir() else Path(data_root)
     inputs = ch90_inputs(cid, stm_root, workspace, subdir, char_cls)
-    missing = missing_ch90_inputs(inputs)
+    missing = missing_ch90_inputs(inputs, stm_root)
     if missing:
         # 首次转换某只怪：从解包目录现场生成材质 JSON / 贴图 PNG（缓存后下次秒过）
         try:
@@ -121,10 +149,13 @@ def convert(cid, physics=True, suffix="", data_root=DATA_ROOT_DEFAULT, *, worksp
             report = prep_ch90.prepare(cid, stm_root, workspace, subdir, char_cls=char_cls)
             for warning in report.get("warnings") or ():
                 print("   [prep] %s" % warning, flush=True)
+            if not report.get("ok"):
+                return None
         except (OSError, ValueError, ImportError, KeyError) as exc:
             print("   [prep] 自动准备失败：%s" % exc, flush=True)
+            return None
         inputs = ch90_inputs(cid, stm_root, workspace, subdir, char_cls)
-        missing = missing_ch90_inputs(inputs)
+        missing = missing_ch90_inputs(inputs, stm_root)
     if missing:
         print("!! 缺少：" + "、".join(missing), flush=True)
         return None
@@ -135,7 +166,12 @@ def convert(cid, physics=True, suffix="", data_root=DATA_ROOT_DEFAULT, *, worksp
     with staging_dir(parent) as work:
         geo, baked = work / "geometry.glb", work / "baked.glb"
         final, physical = work / "model.glb", work / "physical.glb"
-        material = ["bake_materials.py", geo, inputs["mdf"], inputs["textures"], baked]
+        bake_mdf = _volume_metadata(inputs["mdf"], work, stm_root, cid, subdir, char_cls)
+        material = ["bake_materials.py", geo, bake_mdf, inputs["textures"], baked]
+        if tex_size:
+            material += ["--tex-size", str(tex_size)]
+        if full_normal:
+            material.append("--full-normal")
         if inputs["params"].is_file():
             material += ["--user-params", inputs["params"]]
         steps = [
@@ -243,7 +279,9 @@ def parse_args(argv):
                 raise SystemExit("--out-suffix 需要一个值")
             suffix = argv[i + 1]
             i += 1
-        elif a in ("--data-root", "--workspace-root", "--output-dir", "--subdir", "--char"):
+        elif a == "--full-normal":
+            pass
+        elif a in ("--data-root", "--workspace-root", "--output-dir", "--subdir", "--char", "--tex-size"):
             if i + 1 >= len(argv):
                 raise SystemExit(f"{a} 需要一个值")
             i += 1
@@ -300,7 +338,9 @@ def main(argv):
         print("=" * 70)
         try:
             out_final = convert(cid, physics=physics, suffix=suffix, data_root=data_root,
-                                workspace=workspace, output_dir=output_dir, subdir=subdir, char_cls=char_cls)
+                                workspace=workspace, output_dir=output_dir, subdir=subdir, char_cls=char_cls,
+                                tex_size=int(argv[argv.index("--tex-size")+1]) if "--tex-size" in argv else 0,
+                                full_normal="--full-normal" in argv)
         except (OSError, ValueError, KeyError, TypeError) as exc:
             print(f"!! {char_cls}_{cid} 转换失败：{exc}", file=sys.stderr, flush=True)
             out_final = None

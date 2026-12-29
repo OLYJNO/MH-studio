@@ -498,7 +498,28 @@ class Mesh:
 
         self.read_streaming_info()
         self.read_mesh_buffer()
-        sb = open(streaming_path, "rb").read()
+        # Small standalone parts can store the entire LOD in the Art file.
+        self.inline_vertices = self.streaming_entry_count == 0
+        if self.inline_vertices:
+            mb = self.mesh_buffer
+            start, total = mb["vertexBufferOffset"], mb["totalBufferSize"]
+            vlen = mb["vertexBufferSize"]
+            base, count = mb["vertexElementOffset"], mb["mainVertexElementCount"]
+            if not (0 < vlen < total and 0 < start <= len(self.data) - total
+                    and 0 < count <= 64 and 0 < base <= len(self.data) - count * 8):
+                raise ValueError("无有效的内嵌顶点和索引缓冲")
+            elems = []
+            for typ, stride, offset in struct.iter_unpack("<HHI", self.data[base:base+count*8]):
+                name = self.VERTEX_TYPE_NAMES[typ] if typ < len(self.VERTEX_TYPE_NAMES) else f"Unknown{typ}"
+                elems.append({"type": typ, "name": name, "stride": stride, "posStartOffset": offset})
+            self.vertex_elements = [elems]
+            self.streaming_entries = [(start, total)]
+            self.streaming_buffer_headers = [{"vertexBufferLength": vlen, "unpaddedBufferSize": total}]
+            self.streaming_entry_count = 1
+            sb = self.data
+        else:
+            with open(streaming_path, "rb") as stream:
+                sb = stream.read()
 
         result = {}
         counts = {}

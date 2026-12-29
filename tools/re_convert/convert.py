@@ -41,6 +41,7 @@ from Mod3 import Mod3  # noqa: E402
 
 import lmt as lmtlib  # noqa: E402
 from artifact_output import file_lock, read_complete_glb, same_output, staging_dir
+from mhw_variants import damage_pairs, emission_profile
 from preview_inputs import manifest_for, manifest_matches, matching_names, record_file, skip_cache, trace_inputs
 from texture_decode import (DXGI_KINDS, TEX_DLL, dds_header as _dds_header, decode_rgba,
                             decoder_identity, mip_bytes, png_cache)
@@ -355,9 +356,9 @@ def gather_primitives(model, lod, scale, skip_materials=(), max_weights=4,
                 return limit
         return None
 
-    for mp in model.MeshParts:
+    for source_part, mp in enumerate(model.MeshParts):
         try:
-            if mp.Header.lod != lod:
+            if mp.Header.lod not in (lod, 0xffff):
                 continue
             if mp.Header.materialIdx in skip_ids:
                 stats["skipped_material"] += 1
@@ -426,18 +427,33 @@ def gather_primitives(model, lod, scale, skip_materials=(), max_weights=4,
                     per_vert[vidx] = {bone_id: w}
                 else:
                     vm[bone_id] = vm.get(bone_id, 0.0) + w
+        # 只丢少量尾权重时，不要把主骨也替换为绑定时碰巧共位的另一根骨。
+        # 按部件决定是否尝试合并，再检查该顶点是否真的存在可合并的影响。
+        # 仅当裁掉的总量超过 K+1 根等权骨之一时，才尝试共位合并。
+        needs_merge = any(
+            len(vm) > max_weights
+            and sum(sorted(vm.values())[:-max_weights]) * (max_weights + 1) > sum(vm.values())
+            for vm in per_vert.values()
+        )
         for vidx, wmap in per_vert.items():
-            if len(wmap) > max_weights:
+            if needs_merge and len(wmap) > max_weights:
                 # >4 个影响（MHW 8wt 顶点）：先把共位骨权重并入同一代表骨。
                 # 直接按权重大小取前 4 会让相邻顶点留下的骨不同（一个留颈骨、
                 # 邻居留躯干骨）→ 播放动作时被相距很远的骨拉扯成「撕裂」。
+                keep_original = False
                 if bone_reps is not None:
                     merged = {}
                     for b, w in wmap.items():
                         rb = bone_reps[b] if 0 <= b < len(bone_reps) else b
                         merged[rb] = merged.get(rb, 0.0) + w
-                    wmap = merged
-                if len(wmap) > max_weights:
+                    # 只超出一个影响时，若共位映射没有减少骨数且会换掉两根
+                    # 主骨，直接裁掉最弱项，避免折翼时的翼膜尖刺。
+                    # 其他位置沿用部件策略，以保持相邻顶点的权重连续性。
+                    keep_original = (len(merged) == len(wmap) == max_weights + 1 and
+                                     all(b not in merged for b in sorted(wmap, key=wmap.get, reverse=True)[:2]))
+                    if not keep_original:
+                        wmap = merged
+                if len(wmap) > max_weights and not keep_original:
                     # 合并后仍超限：保留前 4 大，其余小权重并入 rest 距离最近的保留骨
                     items = sorted(wmap.items(), key=lambda kv: -kv[1])
                     keep = dict(items[:max_weights])
@@ -465,6 +481,7 @@ def gather_primitives(model, lod, scale, skip_materials=(), max_weights=4,
 
         prims.append({
             "part": stats["parts"],
+            "sourcePart": source_part,
             "material": mat_idx,
             "material_name": mat_name,
             "lod": int(mp.Header.lod),
@@ -837,11 +854,8 @@ def _save_img(img, buf, fmt, quality=88):
 def embed_rmt_map(writer, path, max_size):
     """RMT (Roughness/Metallic/Translucency) → glTF metallicRoughness 贴图。
 
-    语义取自原124.blend 的官方导入器节点组（这是"材质严重异常"的主因之一：
-    旧代码把 RMT 直接当 metallicRoughness 用，glTF 读 G=粗糙/B=金属，而
-    RMT 的真实布局是 R=粗糙度、G=金属度、B=半透皮层）：
-      * 粗糙度 = RMT.R，节点上是恒等 ColorRamp（原样输出）
-      * 金属度 = RMT.G 经 ColorRamp [0.2→0, 1→1]，即 0.2 以下视为非金属
+    Blender WorldShader 的 Combiner 节点直接使用非颜色数据 R、G，
+    分别乘以材质的粗糙度和金属度。0.2 起始的色带属于 Mask 的 Alpha 路径。
       * glTF metallicRoughnessTexture 期望 G=粗糙、B=金属 → 通道重排
     alpha（半透皮层权重）glTF 用不上，丢掉，避免低 alpha 像素在缩放时
     把 RGB 拉黑（PIL 的 alpha 加权缩放坑）。
@@ -854,13 +868,7 @@ def embed_rmt_map(writer, path, max_size):
         print(f"  ! rmt failed {path}: {exc}")
         return None
     img = _resize_image(img, max_size)
-    a = np.asarray(img, dtype=np.float32) / 255.0
-    rough = a[:, :, 0]
-    metal = np.clip((a[:, :, 1] - 0.2) / 0.8, 0.0, 1.0)
-    out = np.zeros(a.shape, dtype=np.float32)
-    out[:, :, 1] = rough          # G = roughness
-    out[:, :, 2] = metal          # B = metallic
-    res = Image.fromarray((np.clip(out, 0, 1) * 255).astype(np.uint8), "RGB")
+    res = Image.merge("RGB", (Image.new("L", img.size), img.getchannel("R"), img.getchannel("G")))
     buf = io.BytesIO()
     _save_img(res, buf, "png")
     data = np.frombuffer(buf.getvalue(), dtype=np.uint8)
@@ -1884,6 +1892,33 @@ def embed_texture(writer, path, max_size, fmt="png"):
     return {"bufferView": view, "mimeType": mime}
 
 
+def embed_damage_emission(writer, path, max_size, albedo_path):
+    """WorldShader Combiner: multiply two sRGB samples in linear light."""
+    if Image is None:
+        return None
+    try:
+        with Image.open(path) as em, Image.open(albedo_path) as base:
+            emission = _resize_image(em.convert("RGB"), max_size)
+            color = base.convert("RGB")
+            if color.size != emission.size:
+                color = color.resize(emission.size, Image.LANCZOS)
+    except (OSError, ValueError) as exc:
+        print(f"  ! damage emission skipped: {exc}")
+        return None
+    # A 256 x 256 LUT avoids full-resolution floating point intermediates.
+    s = np.arange(256, dtype=np.float64) / 255
+    linear = np.where(s <= .04045, s / 12.92, ((s + .055) / 1.055) ** 2.4)
+    product = np.outer(linear, linear)
+    encoded = np.where(product <= .0031308, 12.92 * product,
+                       1.055 * product ** (1 / 2.4) - .055)
+    lut = np.rint(encoded * 255).astype(np.uint8)
+    out = Image.fromarray(lut[np.asarray(emission), np.asarray(color)])
+    buf = io.BytesIO()
+    _save_img(out, buf, "png")
+    view = writer.add_view(np.frombuffer(buf.getvalue(), dtype=np.uint8))
+    return {"bufferView": view, "mimeType": "image/png"}
+
+
 def material_extensions(gltf_mat, params, transmission_scale=1.0):
     """把 mrl3 里有、glTF 核心没有的渲染参数映射成 KHR_* 扩展。
 
@@ -2046,7 +2081,8 @@ def embed_rgb_only(writer, path, max_size, fmt="png"):
     }
 
 
-def embed_albedo(writer, path, max_size, fmt="jpeg", alpha_boost=1.0, params=None):
+def embed_albedo(writer, path, max_size, fmt="jpeg", alpha_boost=1.0, params=None,
+                 damage_surface=False):
     """Embed a base colour texture, keeping alpha wherever it carries meaning.
 
     JPEG cannot store alpha, so anything that is not fully opaque has to stay
@@ -2067,6 +2103,10 @@ def embed_albedo(writer, path, max_size, fmt="jpeg", alpha_boost=1.0, params=Non
         return None, "OPAQUE", None
 
     mode, cutoff = classify_alpha(img, params)
+    # SKM001 的破损表面用 Albedo_A 混合。断口周围还覆盖一圈透明面。
+    if (damage_surface and (params or {}).get("shader") == "CBMhMaterialSKM001Local"
+            and mode == "OPAQUE" and img.getchannel("A").getextrema()[0] < 255):
+        mode = "BLEND"
     # ⚠️ Resample RGB and alpha separately. PIL weights RGBA resampling by
     # alpha, which drags the colour of low-alpha pixels toward black - on this
     # set it turned the ice from mean RGB 148/194/220 into 59/76/85 and made
@@ -2185,7 +2225,7 @@ def convert(mod3_path, out_path, lod=1, tex_size=0, with_textures=True, scale=0.
             bake=True, bake_fps=None, interp="baked", scale_damp=1.0,
             cubic_min_gap=0.0, dense_frac=1.0,
             normal_size=0, rmt_size=0, alpha_boost=1.0,
-            drop_albedo=("damage",), force_alpha=(),
+            drop_albedo=None, force_alpha=(),
             blend_strength=0.5, shell_min_alpha=0.06, uv_flip=True,
             normal_strength=1.0, open_eyes=0.0, drop_eye_lid=False, spring_path=None,
             material_ext=True, anim_smooth_ms=100.0, loop_tailfix=True,
@@ -2219,6 +2259,7 @@ def convert(mod3_path, out_path, lod=1, tex_size=0, with_textures=True, scale=0.
     # fTranslucency / fRefraction / fAlphaTestControl / fEmissiveMapFactor ...
     # 有了它就不用再按模型名手工加 --force-alpha，材质语义直接从游戏数据来。
     params_by_name = {}
+    raw_params = {}
     try:
         import mrl3_params as mrl3p
         raw_params = mrl3p.parse(mrl3_path) if mrl3_path else {}
@@ -2252,12 +2293,11 @@ def convert(mod3_path, out_path, lod=1, tex_size=0, with_textures=True, scale=0.
         mrl3p = None
     print(f"  material texture map: {json.dumps(mat_textures, ensure_ascii=False)}")
 
-    # MHW ships every breakable part twice: an intact copy and a "damaged" copy
-    # that only becomes visible once the part breaks in game. Both sit on the
-    # same bones at the same place, so exporting them together means two
-    # surfaces fighting for the same pixels - that is what makes the model look
-    # torn and noisy. The damaged copy is recognisable by its albedo name
-    # (`_damage_`), which is the only place the flag lives.
+    # Keep every damage part, including standalone tails and unpaired overlays.
+    # Pair metadata only controls the preview. Explicit filters remain opt-in.
+    damage_ids = {i for i, name in enumerate(mat_names)
+                  if "damage" in ((mat_textures.get(name) or {}).get("albedo") or "").lower()}
+    pairs = damage_pairs(mod3_path, model, lod, damage_ids)
     dropped = []
     if drop_albedo:
         for name in mat_names:
@@ -2279,6 +2319,8 @@ def convert(mod3_path, out_path, lod=1, tex_size=0, with_textures=True, scale=0.
     prims, stats = gather_primitives(model, lod, scale, skip_materials,
                                      span_limits=span_limits, uv_flip=uv_flip,
                                      bone_reps=bone_reps, bone_pos=bone_pos)
+    retained = {p["vis"] for p in prims}
+    pairs = {v: n for v, n in pairs.items() if v in retained and n in retained}
     print(f"  lod={lod} parts={stats['parts']} verts={stats['verts']} tris={stats['tris']} "
           f"skipped={stats['skipped']} skipped_material={stats['skipped_material']} "
           f"skipped_span={stats['skipped_span']}")
@@ -2301,7 +2343,8 @@ def convert(mod3_path, out_path, lod=1, tex_size=0, with_textures=True, scale=0.
         name = (p.get("material_name") or "").lower()
         p["lid"] = bool(
             p.get("vis") == 90
-            or (eye_c is not None and "body" in name and not _is_layer_overlay(name)
+            or (0 < p.get("vis", 0) < 100 and eye_c is not None
+                and "body" in name and not _is_layer_overlay(name)
                 and len(p["pos"]) <= 600
                 and float(np.linalg.norm(p["pos"].mean(axis=0) - eye_c)) < 0.30)
         )
@@ -2330,7 +2373,7 @@ def convert(mod3_path, out_path, lod=1, tex_size=0, with_textures=True, scale=0.
         # glTF matrices are column-major
         ibm[i] = inv.T.astype(np.float32)
     ibm = np.ascontiguousarray(ibm).reshape(bone_count, 16)
-    ibm_accessor = w.add_accessor(ibm, FLOAT, "MAT4")
+    ibm_accessor = w.add_accessor(ibm, FLOAT, "MAT4") if bone_count else None
 
     nodes = []
     trs = bone_local_trs(world, parent, scale)
@@ -2451,7 +2494,20 @@ def convert(mod3_path, out_path, lod=1, tex_size=0, with_textures=True, scale=0.
                   f"coef={rp['alpha_coef']:.3f} flag={rp['alpha_flag']} "
                   f"metal={rp['metallic']:.2f} rough={rp['roughness']:.2f}")
             # 折射/透射等 glTF 核心没有的部分（--no-material-ext 可关掉）
-            if material_ext and material_extensions(gltf_mat, rp,
+            source = raw_params.get(material_hash(name) & 0xFFFFFFFF)
+            props = (source or {}).get("properties") or {}
+            profile = emission_profile(mod3_path, source)
+            # Verified EM100 body uses diffuse translucency, not glass. Do not
+            # change the older refraction heuristic for ice or other shaders.
+            diffuse_body = (not rp.get("from_master") and
+                            rp["shader"] == "CBMhMaterialEM100Local" and
+                            tex_info.get("albedo") == "em013_00_BML" and
+                            props.get("fRefractionBlend") == 0)
+            if profile:
+                # The neutral volume has no active refraction blend. Preserve
+                # its optional emission tracks without forcing a glass surface.
+                gltf_mat.setdefault("extras", {})["mhwEmission"] = profile
+            elif material_ext and not diffuse_body and material_extensions(gltf_mat, rp,
                                                    transmission_scale):
                 exts = gltf_mat.get("extensions") or {}
                 print(f"    {name}: 材质扩展 "
@@ -2460,6 +2516,8 @@ def convert(mod3_path, out_path, lod=1, tex_size=0, with_textures=True, scale=0.
         # albedo is embedded separately: its alpha channel decides whether the
         # material is opaque, blended or alpha-tested
         albedo = tex_info.get("albedo")
+        if "mhwEmission" in gltf_mat.get("extras", {}):
+            albedo = None
         alpha_mode = "OPAQUE"
         albedo_idx = None
         auto_cutoff = None
@@ -2470,7 +2528,8 @@ def convert(mod3_path, out_path, lod=1, tex_size=0, with_textures=True, scale=0.
                 path = resolved_texture(albedo)
                 if path:
                     img, mode, cut = embed_albedo(w, path, tex_size, tex_format,
-                                                  alpha_boost, params=rp)
+                                                  alpha_boost, params=rp,
+                                                  damage_surface=mat_idx in damage_ids)
                     if not img:
                         skip_cache()
                     if img:
@@ -2558,7 +2617,27 @@ def convert(mod3_path, out_path, lod=1, tex_size=0, with_textures=True, scale=0.
             nrm_scale = normal_strength
             gltf_mat["normalTexture"] = {"index": normal_idx, "scale": nrm_scale}
 
-        # RMT 语义（来自参考 blend 节点组）：R=粗糙度、G=金属度(0.2 以下归零)。
+        # OZK001's static damage combiner reads the map even with bEmissive
+        # off. Restrict this exception to the verified texture pair. Never
+        # replace a missing mask with uniform emission over the whole part.
+        if (with_textures and rp and not rp.get("from_master") and
+                rp.get("shader") == "CBMhMaterialOZK001Local" and
+                tex_info.get("albedo") == "em013_00_damage_BML" and
+                tex_info.get("emissive") == "em013_00_damage_EM" and
+                props.get("bEmissive") is False and albedo_idx is not None):
+            rgb = (props.get("fEmissiveMapFactor") or [])[:3]
+            if len(rgb) == 3 and all(np.isfinite(v) and v >= 0 for v in rgb) and max(rgb) > 0:
+                em_idx = add_texture(tex_info["emissive"], embed_damage_emission,
+                                     tex_size, name, albedo_path=resolved_texture(albedo))
+                if em_idx is not None:
+                    strength = max(1.0, *rgb)
+                    gltf_mat["emissiveTexture"] = {"index": em_idx}
+                    gltf_mat["emissiveFactor"] = [float(v / strength) for v in rgb]
+                    if material_ext and strength > 1:
+                        gltf_mat.setdefault("extensions", {})["KHR_materials_emissive_strength"] = {
+                            "emissiveStrength": float(strength)}
+
+        # RMT 非颜色数据：R=粗糙度、G=金属度。
         # embed_rmt_map 重排成 glTF 的 G=粗糙、B=金属。
         rmt_idx = add_texture(tex_info.get("rmt"), embed_rmt_map, rmt_size, name)
         if rmt_idx is not None:
@@ -2661,17 +2740,16 @@ def convert(mod3_path, out_path, lod=1, tex_size=0, with_textures=True, scale=0.
             tan[:, 3] = 1.0
         acc_tan = w.add_accessor(tan, FLOAT, "VEC4", ARRAY_BUFFER)
         acc_uv = w.add_accessor(p["uv"].astype(np.float32), FLOAT, "VEC2", ARRAY_BUFFER)
-        acc_j = w.add_accessor(p["joints"], UNSIGNED_BYTE, "VEC4", ARRAY_BUFFER)
-
-        # uint8 weights at 1/255 resolution, with the rounding remainder folded
-        # into the dominant joint so every vertex still sums to exactly 1.0
-        wt = p["weights"]
-        w8 = np.floor(wt * 255.0).astype(np.int32)
-        rem = 255 - w8.sum(axis=1)
-        dom = w8.argmax(axis=1)
-        w8[np.arange(len(w8)), dom] += rem
-        w8 = np.clip(w8, 0, 255).astype(np.uint8)
-        acc_w = w.add_accessor(w8, UNSIGNED_BYTE, "VEC4", ARRAY_BUFFER, normalized=True)
+        if bone_count:
+            acc_j = w.add_accessor(p["joints"], UNSIGNED_BYTE, "VEC4", ARRAY_BUFFER)
+            # Fold the rounding remainder into the dominant joint.
+            wt = p["weights"]
+            w8 = np.floor(wt * 255.0).astype(np.int32)
+            rem = 255 - w8.sum(axis=1)
+            dom = w8.argmax(axis=1)
+            w8[np.arange(len(w8)), dom] += rem
+            w8 = np.clip(w8, 0, 255).astype(np.uint8)
+            acc_w = w.add_accessor(w8, UNSIGNED_BYTE, "VEC4", ARRAY_BUFFER, normalized=True)
 
         idx = p["idx"].astype(np.int64).reshape(-1)
         if pos.shape[0] < 65536 and idx.max() < 65536:
@@ -2686,8 +2764,7 @@ def convert(mod3_path, out_path, lod=1, tex_size=0, with_textures=True, scale=0.
                 "NORMAL": acc_nrm,
                 "TANGENT": acc_tan,
                 "TEXCOORD_0": acc_uv,
-                "JOINTS_0": acc_j,
-                "WEIGHTS_0": acc_w,
+                **({"JOINTS_0": acc_j, "WEIGHTS_0": acc_w} if bone_count else {}),
             },
             "indices": acc_i,
             "material": p["material"],
@@ -2729,10 +2806,20 @@ def convert(mod3_path, out_path, lod=1, tex_size=0, with_textures=True, scale=0.
 
         mat_name = _safe_node_name(p.get("material_name") or f"mat{p['material']}")
         mesh_name = f"P{p['part']:03d}_{mat_name}"
+        variant = {"sourcePart": p["sourcePart"]}
+        # A broken group may contain both the underlying cap and a damage layer.
+        if p["material"] in damage_ids and p["vis"] not in (0, 90):
+            variant["damageSurface"] = True
+        # A severed-tail asset may have damage textures on its base (group 0).
+        if p["vis"] not in (0, 90) and (p["material"] in damage_ids or p["vis"] in pairs):
+            variant["breakPart"] = True
+        if p["vis"] in pairs:
+            variant["intactGroup"] = pairs[p["vis"]]
         gltf_meshes.append({
             "name": mesh_name,
             "primitives": part_prims,
             "extras": {
+                **variant,
                 "part": p["part"],
                 "material": p["material"],
                 "materialName": p.get("material_name", ""),
@@ -2747,10 +2834,11 @@ def convert(mod3_path, out_path, lod=1, tex_size=0, with_textures=True, scale=0.
         nodes.append({
             "name": mesh_name,
             "mesh": len(gltf_meshes) - 1,
-            "skin": 0,
+            **({"skin": 0} if bone_count else {}),
             # 节点上也放一份（three 的 GLTFLoader 会读进 object.userData，
             # mesh 级 extras 不一定被挂到 Object3D 上）
             "extras": {
+                **variant,
                 "part": p["part"],
                 "visibleCondition": int(p.get("vis") or 0),
                 "pet": "eyelid" if p.get("lid") else "part",
@@ -2761,23 +2849,28 @@ def convert(mod3_path, out_path, lod=1, tex_size=0, with_textures=True, scale=0.
     if not gltf_meshes:
         raise SystemExit("没有可导出的部件（检查 --lod / --skip-materials / --drop-albedo）")
 
+    # Do not parent independent bones to the first animated root. A common
+    # identity node keeps all of their tracks reachable without changing pose.
+    roots = [i for i, par in enumerate(parent) if par < 0]
+    if len(roots) > 1:
+        nodes.append({"name": "Armature", "children": roots})
+        roots = [len(nodes) - 1]
     gltf = {
         "asset": {"version": "2.0", "generator": "mod3->glb (MH-studio tool)"},
         "scene": 0,
-        "scenes": [{"nodes": ([0] if bone_count else []) + part_nodes}],
+        "scenes": [{"nodes": roots + part_nodes}],
         "nodes": nodes,
         "meshes": gltf_meshes,
-        "skins": [{
-            "name": "skeleton",
-            "inverseBindMatrices": ibm_accessor,
-            "joints": list(range(bone_count)),
-            "skeleton": 0,
-        }],
         "materials": materials,
         "accessors": w.accessors,
         "bufferViews": w.buffer_views,
         "buffers": [{"byteLength": len(w.bin)}],
     }
+    if bone_count:
+        gltf["skins"] = [{
+            "name": "skeleton", "inverseBindMatrices": ibm_accessor,
+            "joints": list(range(bone_count)), "skeleton": roots[0],
+        }]
     if images:
         gltf["images"] = images
         gltf["textures"] = textures
@@ -3195,17 +3288,16 @@ def main():
     ap.add_argument("--scale", type=float, default=0.01)
     ap.add_argument("--skip-materials", default="FakeSphere",
                     help="comma separated substrings of material names to drop")
-    ap.add_argument("--drop-albedo", default="damage",
-                    help="comma separated substrings of *albedo texture* names whose "
-                         "mesh parts are dropped - this is how the broken/damaged "
-                         "duplicate of each part is recognised")
+    ap.add_argument("--drop-albedo", default=None,
+                    help="drop matching albedo substrings (comma separated). Default keeps "
+                         "all damage variants. Use damage for the old filter.")
     ap.add_argument("--force-alpha", default="",
                     help="override alphaMode per material, as "
                          "substr:mode[:cutoff] (mode = opaque|mask|blend), comma "
                          "separated. 默认留空 = 自动：按 mrl3 属性块（fTranslucency /"
                          "fRefraction / alpha_coef）+ 贴图 alpha 直方图判断。"
                          "以前这里写死 ice:mask:0.02，换个冰属性模型就不适用了")
-    ap.add_argument("--max-part-span", type=float, default=12.0,
+    ap.add_argument("--max-part-span", type=float, default=0.0,
                     help="drop any mesh part whose bounding box is wider than this "
                          "(metres). 特效平面（冰雾/光环）在模型里是单个超大 mesh，"
                          "靠尺寸就能剔掉，不用按材质名写死。0 = 不限制")
@@ -3442,7 +3534,8 @@ def main():
         ap.error("GLB 输出不能覆盖动作或命名输入")
 
     skip = tuple(s.strip() for s in args.skip_materials.split(",") if s.strip())
-    drop_albedo = tuple(s.strip() for s in args.drop_albedo.split(",") if s.strip())
+    drop_albedo = (None if args.drop_albedo is None else
+                   tuple(s.strip() for s in args.drop_albedo.split(",") if s.strip()))
     force_alpha = tuple(s.strip() for s in args.force_alpha.split(",") if s.strip())
     manifest_path = args.dependency_manifest
     if manifest_path:
@@ -3452,7 +3545,8 @@ def main():
             ap.error("依赖清单不能覆盖模型或动作输入")
     with (trace_inputs() if manifest_path else contextlib.nullcontext()) as trace:
         if trace is not None:
-            for name in ("convert.py", "mod3_fast.py", "mrl3_params.py", "spn2.py", "lmt.py", "mathutils.py",
+            for name in ("convert.py", "mod3_fast.py", "mrl3_params.py", "mhw_variants.py",
+                         "spn2.py", "lmt.py", "mathutils.py",
                          "artifact_output.py", "preview_inputs.py", "texture_decode.py"):
                 record_file(os.path.join(BASE, name))
             if Image is not None:

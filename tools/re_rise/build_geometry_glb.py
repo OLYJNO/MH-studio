@@ -21,10 +21,11 @@ import numpy as np
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "re_convert"))
 from artifact_output import read_complete_glb, same_output, staging_dir
 import mesh as M  # noqa: E402
+from mdf2json import hair_over_color
 
 
 def build(art_path, stream_path, out_path, lod=0, with_skin=True, mdf_json=None,
-          hide_viscon=(200, 250)):
+          hide_viscon=None):
     if any(same_output(path, out_path) for path in (art_path, stream_path, mdf_json) if path):
         raise ValueError("GLB 输出不能覆盖几何或材质输入")
     m = M.Mesh(art_path)
@@ -39,7 +40,11 @@ def build(art_path, stream_path, out_path, lod=0, with_skin=True, mdf_json=None,
     if lod not in verts or lod >= m.streaming_entry_count:
         raise ValueError(f"LOD {lod} 缺少对应的 streaming 顶点流")
 
-    sb = open(stream_path, "rb").read()
+    if m.inline_vertices:
+        sb = m.data
+    else:
+        with open(stream_path, "rb") as stream:
+            sb = stream.read()
 
     # faceBuffer：每个 streaming entry 一份
     face_buffers = []
@@ -112,7 +117,7 @@ def build(art_path, stream_path, out_path, lod=0, with_skin=True, mdf_json=None,
         return mat_name_to_idx.get(real)
 
     for mg in lod_group["meshGroups"]:
-        # viscon 过滤：默认隐藏 [200,250)（损伤态），保留 0~199 与 250+
+        # Keep switchable parts in the file. Only an explicit export filter drops them.
         if hide_viscon:
             lo, hi = hide_viscon
             if lo <= mg["visconGroupId"] < hi:
@@ -227,6 +232,18 @@ def build(art_path, stream_path, out_path, lod=0, with_skin=True, mdf_json=None,
             material = resolve_material(s["materialIndex"])
             if material is not None:
                 primitive["material"] = material
+                # HairOver 的布局独立于 ALBD。保留第二套 UV 供材质阶段采样。
+                uv2 = vd.get("UV2")
+                if uv2 is not None and any(
+                        slot.get("type") == "HairOverMap" and (
+                            "_ho_alba" in (slot.get("path") or "").lower()
+                            or (slot.get("path") or "").lower().endswith("ho_alb.tex")
+                            or hair_over_color(mdf[material], slot.get("path")))
+                        for slot in mdf[material].get("tex", [])):
+                    coords = uv2[vstart:vend].astype("<f4")
+                    if len(coords) == len(p) and np.isfinite(coords).all():
+                        attrs["TEXCOORD_1"] = add_accessor(
+                            add_view(coords.tobytes(), 34962), 5126, len(p), "VEC2")
             prims.append(primitive)
             total_tris += idx.size // 3
 
@@ -241,6 +258,7 @@ def build(art_path, stream_path, out_path, lod=0, with_skin=True, mdf_json=None,
     # 拆成独立 mesh 后正常。
     meshes_json = []
     nodes_json = []
+    kept_groups = {p["__group"] for p in prims}
     for p in prims:
         gid = p.pop("__group", 0)
         sub = p.pop("__sub", 0)
@@ -253,8 +271,11 @@ def build(art_path, stream_path, out_path, lod=0, with_skin=True, mdf_json=None,
         nm = "Group_%d_Sub_%d" % (gid, sub)
         if mat_name:
             nm += "__" + mat_name
-        meshes_json.append({"primitives": [p], "name": nm})
-        nodes_json.append({"mesh": len(meshes_json) - 1, "name": nm})
+        extras = {"visibleCondition": gid, "subMesh": sub}
+        if 200 <= gid < 250 and gid - 100 in kept_groups:
+            extras["intactGroup"] = gid - 100
+        meshes_json.append({"primitives": [p], "name": nm, "extras": extras})
+        nodes_json.append({"mesh": len(meshes_json) - 1, "name": nm, "extras": extras})
 
     # ---- 骨骼：建 glTF node 树 + skin
     skins = []
@@ -418,12 +439,10 @@ if __name__ == "__main__":
         lod = int(sys.argv[sys.argv.index("--lod") + 1])
     if "--mdf" in sys.argv:
         mdf = sys.argv[sys.argv.index("--mdf") + 1]
-    # viscon 过滤：默认隐藏损伤态区间 [200,250)（与 build() 的默认值一致）。
+    # 默认保留完整部件，显隐由预览器处理。
     # --keep-all 全保留；--hide-viscon 覆盖，支持 `--hide-viscon LO HI`（两个参数）
     # 和旧写法 `--hide-viscon LO,HI`。
-    hide = (200, 250)
-    if "--keep-all" in sys.argv:
-        hide = None
+    hide = None
     if "--hide-viscon" in sys.argv:
         _i = sys.argv.index("--hide-viscon")
         if _i + 1 < len(sys.argv) and "," in sys.argv[_i + 1]:

@@ -1,3 +1,10 @@
+import { createNameStore } from './settings/names'
+import { readStudioConfig, writeStudioConfig } from './settings/config'
+import { createFolderHistory, pickNativeFolder, type BrowseMode } from './settings/folders'
+import {
+  abs, checkSaveResponse, fetchLatestRelease, grantPath, probeSession, requiresSession,
+  serverLocked, serverOk, studioJson, studioRequest, type LegacyConversion, type StudioStatus,
+} from './api/studio'
 import * as THREE from 'three'
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
@@ -10,6 +17,7 @@ import { advanceLegacySpringStartup, configureClipLoop, LEGACY_SPRING_STARTUP_ST
 import { HeadFinPreview } from './preview/head-fin-preview'
 import { MotAudio, audioExtrasOf } from './preview/mot-audio'
 import { releaseWorkshopGltf } from './preview/workshop-gltf'
+import { prioritizeDamageSurfaces } from './preview/mhw-damage'
 import { applyGroundClamp, groundClampTerrain } from './preview/ground-clamp'
 
 /**
@@ -83,9 +91,6 @@ const $ = <T extends HTMLElement>(id: string): T =>
   document.getElementById(id) as T
 const inputEl = (id: string): HTMLInputElement => document.getElementById(id) as HTMLInputElement
 
-/** 工坊由 tools/motion_studio.py 提供的本地服务托管，路径一律用绝对路径 */
-const abs = (p: string): string => '/' + p.replace(/^\/+/, '')
-
 function libraryPath(dir: string, file: string): string {
   return dir ? `${dir.replace(/[\\/]+$/, '')}/${file}` : file
 }
@@ -106,20 +111,6 @@ async function readCatalog(dir: string): Promise<Catalog> {
     throw new Error('读不到 catalog.json（先用 convert.py --export-motion-sets 生成动作库）')
   }
   return res.json()
-}
-
-/** 本地服务是否在跑（决定命名存文件还是 localStorage） */
-let serverOk = false
-let serverLocked = false
-let requiresSession = false
-
-type LegacyConversion = 'ctcInspect' | 'ctcBake' | 'riseGeometry' | 'riseAnimation' | 'risePhysics'
-interface StudioStatus {
-  ok?: boolean
-  sessionRequired?: boolean
-  authenticated?: boolean
-  runtime?: 'source' | 'packaged'
-  capabilities?: Partial<Record<LegacyConversion, boolean>>
 }
 
 function showLegacyConversionCapabilities(status: StudioStatus | null): void {
@@ -162,220 +153,33 @@ function showLegacyConversionCapabilities(status: StudioStatus | null): void {
 }
 
 async function probeServer(): Promise<boolean> {
-  const token = new URLSearchParams(location.hash.slice(1)).get('studio-session')
-  if (token) history.replaceState(null, '', location.pathname + location.search)
-  let status: StudioStatus | null = null
-  try {
-    if (token) {
-      const exchange = await fetch(abs('api/session'), {
-        method: 'POST',
-        headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
-        body: '{}',
-      })
-      serverLocked = !exchange.ok
-    }
-    const res = await fetch(abs('api/ping'), { cache: 'no-store' })
-    status = res.ok ? await res.json() : null
-    requiresSession = status?.sessionRequired === true
-    serverLocked = requiresSession && status?.authenticated !== true
-    serverOk = status?.ok === true && !serverLocked
-  } catch {
-    serverOk = false
-    serverLocked = Boolean(token)
-  }
-  showLegacyConversionCapabilities(status)
+  showLegacyConversionCapabilities(await probeSession())
   return serverOk
 }
-
-type GrantKind = 'read-file' | 'read-dir' | 'write-file' | 'write-dir'
-async function grantPath(path: string, kind: GrantKind): Promise<void> {
-  if (serverLocked) throw new Error('请用工坊启动地址重新建立会话')
-  if (!serverOk || !requiresSession || !path) return
-  const res = await fetch(abs('api/grant'), {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ path, kind }),
-  })
-  await checkSaveResponse(res)
+async function riseDependencies(texRoot: string) {
+  const game = (document.getElementById('mhr-game') as HTMLInputElement)?.value.trim()
+  const out = (document.getElementById('mhr-extract') as HTMLInputElement)?.value.trim()
+  if (!game || !out || !texRoot) return {}
+  const norm = (v: string) => v.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
+  const stm = norm(texRoot) + '/natives/stm'
+  if (![norm(texRoot), stm].includes(norm(out))) return {}
+  const dir = norm(out) === stm ? out : out.replace(/[\\/]+$/, '') + '/natives/STM'
+  await grantPath(game, 'read-dir')
+  await grantPath(dir, 'write-dir')
+  return { riseGame: game, riseExtract: dir }
 }
-Object.assign(window, { studioGrantPath: grantPath })
-
-async function readStudioConfig(): Promise<Record<string, unknown> | null> {
-  if (serverLocked) return null
-  if (!serverOk) {
-    try {
-      return JSON.parse(localStorage.getItem('motion-studio-config') ?? 'null')
-    } catch {
-      return null
-    }
-  }
-  try {
-    const res = await fetch(abs('api/config'), { cache: 'no-store' })
-    const raw = res.ok ? await res.text() : ''
-    return raw ? JSON.parse(raw) : null
-  } catch {
-    return null
-  }
-}
-
-async function checkSaveResponse(res: Response): Promise<void> {
-  const data = await res.json().catch(() => null)
-  if (!res.ok || data?.ok !== true) throw new Error(data?.error || `HTTP ${res.status}`)
-}
-
-async function writeStudioConfig(cfg: Record<string, string>): Promise<void> {
-  if (serverLocked) throw new Error('请用工坊启动地址重新建立会话')
-  if (!serverOk) {
-    localStorage.setItem('motion-studio-config', JSON.stringify({ ...await readStudioConfig(), ...cfg }))
-    return
-  }
-  const res = await fetch(abs('api/config'), {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(cfg),
-  })
-  await checkSaveResponse(res)
-}
-
-type NameEdit = { value: string | null; expected: string | null | undefined }
-let names: Record<string, string> = Object.create(null)
-let savedNames: Record<string, string> | null = null
-const nameEdits = new Map<string, NameEdit>()
-let namesSaveTimer = 0
-let namesRead: Promise<void> | null = null
-let namesNeedRead = true
-let namesSaving = false
-
-function parseNames(data: unknown): Record<string, string> {
-  if (!data || typeof data !== 'object' || Array.isArray(data) ||
-      Object.values(data).some(value => typeof value !== 'string')) throw new Error('命名表格式无效')
-  return Object.assign(Object.create(null), data)
-}
+Object.assign(window, { studioGrantPath: grantPath, studioRequest, riseDependencies })
 
 function showNameStatus(text: string, retry = false): void {
   $('names-status').textContent = text
   $('btn-retry-names').hidden = !retry
 }
 
-function renderSavedNames(): void {
-  names = Object.assign(Object.create(null), savedNames)
-  for (const [key, { value }] of nameEdits) {
-    if (value === null) delete names[key]
-    else names[key] = value
-  }
+const { names, loadNames, saveNames, editName } = createNameStore(() => {
   const rename = inputEl('rename')
   if (selectedKey && document.activeElement !== rename) rename.value = names[selectedKey] ?? ''
   renderList()
-}
-
-async function refreshRemoteNames(): Promise<void> {
-  if (!namesRead) {
-    namesRead = (async () => {
-      const res = await fetch(abs('api/names'), { cache: 'no-store' })
-      if (!res.ok) throw new Error(`HTTP ${res.status}`)
-      savedNames = parseNames(await res.json())
-      namesNeedRead = false
-      renderSavedNames()
-    })().catch(error => {
-      namesNeedRead = true
-      throw error
-    }).finally(() => { namesRead = null })
-  }
-  await namesRead
-}
-
-async function loadNames(): Promise<void> {
-  if (!serverOk) {
-    try {
-      savedNames = parseNames(JSON.parse(localStorage.getItem('motion-names') ?? '{}'))
-    } catch {
-      savedNames = null
-    }
-    renderSavedNames()
-    return
-  }
-  if (namesSaving) return
-  try {
-    await refreshRemoteNames()
-    if (!nameEdits.size) showNameStatus('')
-  } catch {
-    namesNeedRead = true
-    showNameStatus('命名尚未同步', true)
-  }
-}
-
-function scheduleNameSave(): void {
-  window.clearTimeout(namesSaveTimer)
-  namesSaveTimer = window.setTimeout(() => void saveNames(), 400)
-}
-
-function editName(key: string, value: string | null): void {
-  const prior = nameEdits.get(key)
-  nameEdits.set(key, { value, expected: prior ? prior.expected : savedNames ? (savedNames[key] ?? null) : undefined })
-  if (value === null) delete names[key]
-  else names[key] = value
-  showNameStatus('有命名待保存')
-  scheduleNameSave()
-}
-
-async function saveNames(retry = false): Promise<void> {
-  if (namesSaving || (!nameEdits.size && !retry)) return
-  window.clearTimeout(namesSaveTimer)
-  namesSaving = true
-  let saved = false
-  try {
-    if (!serverOk) {
-      const snapshot = parseNames(JSON.parse(localStorage.getItem('motion-names') ?? '{}'))
-      for (const [key, { value }] of nameEdits) {
-        if (value === null) delete snapshot[key]
-        else snapshot[key] = value
-      }
-      localStorage.setItem('motion-names', JSON.stringify(snapshot))
-      savedNames = snapshot
-      nameEdits.clear()
-      renderSavedNames()
-      showNameStatus('命名已存到此浏览器')
-      return
-    }
-    if (namesRead || namesNeedRead || retry) await refreshRemoteNames()
-    if (!nameEdits.size) {
-      showNameStatus('命名已同步')
-      return
-    }
-    const sent = new Map(nameEdits)
-    for (const [key, edit] of sent) {
-      if (edit.expected === undefined || retry) edit.expected = savedNames?.[key] ?? null
-    }
-    const res = await fetch(abs('api/names'), {
-      method: 'PATCH',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        changes: Object.fromEntries(Array.from(sent, ([key, edit]) => [key, edit.value])),
-        expected: Object.fromEntries(Array.from(sent, ([key, edit]) => [key, edit.expected])),
-      }),
-    })
-    if (res.status === 409) {
-      showNameStatus('命名已被另一窗口修改。重试将保存本窗口的编辑。', true)
-      return
-    }
-    const result = await res.json()
-    if (!res.ok || result?.ok !== true) throw new Error(result?.error || `HTTP ${res.status}`)
-    savedNames = parseNames(result.names)
-    for (const [key, edit] of sent) {
-      const queued = nameEdits.get(key)
-      if (queued === edit) nameEdits.delete(key)
-      else if (queued) queued.expected = edit.value
-    }
-    renderSavedNames()
-    showNameStatus(nameEdits.size ? '有命名待保存' : '命名已保存')
-    saved = true
-  } catch (e) {
-    showNameStatus(`命名未保存：${e instanceof Error ? e.message : String(e)}`, true)
-  } finally {
-    namesSaving = false
-    if (saved && nameEdits.size) scheduleNameSave()
-  }
-}
+}, showNameStatus)
 
 function setStatus(text: string): void {
   $('status').textContent = text
@@ -398,6 +202,18 @@ let motionAudioFrame: {
 let motionAudioFinishedAction: THREE.AnimationAction | null = null
 let mixer: THREE.AnimationMixer | null = null
 let modelRoot: THREE.Object3D | null = null
+let splitSpine = false
+
+// 分支脊柱的各段并非父子链。独立混合局部轨道会让胸、髋与脊柱分离。
+function hasSplitSpine(model: THREE.Object3D): boolean {
+  const root = model.getObjectByName('root')
+  if (!root) return false
+  const hip = root.getObjectByName('Hip')?.parent
+  const chest = root.getObjectByName('Chest')?.parent
+  return hip?.name === 'root_2' && hip.parent === root
+    && chest?.name === 'root_1' && chest.parent === root
+    && [0, 1, 2, 3].every(i => root.getObjectByName('Spine' + i)?.parent === root)
+}
 let activeModel: GLTF | null = null
 let modelSelection = 0
 const beginModelSelection = (): number => ++modelSelection
@@ -604,6 +420,14 @@ let terrainSeed = 1
 let terrainSeq = 1
 /** 平地 mesh / 网格线（地形开启时平地要隐藏；网格线可开关显示） */
 let groundPlane: THREE.Mesh | null = null
+
+// 只切换渲染，保留地形采样、碰撞和材质设置。
+function syncGroundVisibility(): void {
+  const enabled = document.querySelector<HTMLInputElement>('#lv-ground-visible')?.checked ?? false
+  const visible = enabled && Number(document.querySelector<HTMLInputElement>('#lv-ground-alpha')?.value ?? 50) < 100
+  if (groundPlane) groundPlane.visible = visible && !terrainMesh
+  if (terrainMesh) terrainMesh.visible = visible
+}
 let gridHelper: THREE.GridHelper | null = null
 
 function terrainParamValue(id: string, dflt: number): number {
@@ -657,10 +481,8 @@ function addTerrainMesh(): void {
   terrainMesh = new THREE.Mesh(geo, mat)
   terrainMesh.name = 'terrain'
   terrainMesh.renderOrder = -1
-  terrainMesh.visible = t < 0.999
   scene.add(terrainMesh)
-  // 开启起伏地形时关闭原有平地（避免两层地面重叠/射线优先级混乱）
-  if (groundPlane) groundPlane.visible = false
+  syncGroundVisibility()
 }
 
 /** 地形已生成时按当前参数重建（滑杆/种子变化时调用） */
@@ -692,12 +514,7 @@ function toggleTerrain(): void {
     terrainMesh.geometry.dispose()
     ;(terrainMesh.material as THREE.Material).dispose()
     terrainMesh = null
-    // 关闭地形：恢复平地（按地面透明度滑杆决定是否可见）
-    if (groundPlane) {
-      const alphaEl = document.getElementById('lv-ground-alpha') as HTMLInputElement | null
-      const t = alphaEl ? Number(alphaEl.value) / 100 : 0.5
-      groundPlane.visible = t < 0.999
-    }
+    syncGroundVisibility()
   } else {
     addTerrainMesh()
   }
@@ -749,7 +566,7 @@ function reorganizeLivePanel(): void {
     const id0 = ids[0] ?? ''
     let target: HTMLDetailsElement | null = null
     if (/^lv-ik-/.test(id0)) target = ikSec
-    else if (/^(lv-ground-alpha|btn-terrain|lv-terrain-|lv-grid)/.test(id0)) target = groundSec
+    else if (/^(lv-ground-alpha|lv-ground-visible|btn-terrain|lv-terrain-|lv-grid)/.test(id0)) target = groundSec
     else if (/^lv-spring/.test(id0) || id0 === 'lv-hair-clamp') target = physSec
     if (target) target.appendChild(el)
   }
@@ -972,16 +789,27 @@ function roamActionFor(code: string): RoamAction | null {
 function normalizeRoamKeys(raw: unknown): Record<RoamAction, string> | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
   const obj = raw as Record<string, unknown>
-  const out = { ...ROAM_DEFAULT_KEYS }
-  let any = false
+  const out: Partial<Record<RoamAction, string>> = {}
+  const available = (code: string) =>
+    !Object.values(out).some((bound) => roamCodeMatches(bound, code))
+  // 先保留旧绑定。左右修饰键等价，新增的精准慢速不能抢占原来的移动键。
   for (const action of ROAM_ACTIONS) {
     const value = obj[action]
-    if (typeof value === 'string' && value && value.length <= 40) {
+    if (typeof value === 'string' && value.trim() && value.length <= 40 && available(value)) {
       out[action] = value
-      any = true
     }
   }
-  return any ? out : null
+  if (!Object.keys(out).length) return null
+  // 优先给缺项分配自己的默认键，再用剩余默认键补齐冲突项。
+  for (const action of ROAM_ACTIONS) {
+    const code = ROAM_DEFAULT_KEYS[action]
+    if (!out[action] && available(code)) out[action] = code
+  }
+  const fallback = ['ShiftLeft', 'KeyQ', 'KeyE', ...Object.values(ROAM_DEFAULT_KEYS)]
+  for (const action of ROAM_ACTIONS) {
+    if (!out[action]) out[action] = fallback.find(available)!
+  }
+  return out as Record<RoamAction, string>
 }
 
 function loadRoamKeys(configRaw?: unknown): void {
@@ -1411,7 +1239,9 @@ function initScene(container: HTMLElement): void {
   scene.add(ground)
   groundPlane = ground
 
-  // 地面透明度滑块（2026-11-17 用户要求）：0 = 完全隐藏，便于观察脚是否穿地/悬空。
+  document.getElementById('lv-ground-visible')?.addEventListener('change', syncGroundVisibility)
+
+  // 地面显示开关独立于透明度，反复开关保留当前透明度。
   {
     const el = document.getElementById('lv-ground-alpha') as HTMLInputElement | null
     const out = document.getElementById('lv-ground-alpha-v')
@@ -1423,8 +1253,7 @@ function initScene(container: HTMLElement): void {
       // 始终 transparent：否则 opacity=1 时 transparent=false，配合 depthWrite=false
       // 会出现「地面明明不透明却能透过看模型」的怪现象（用户反馈）。
       mat.transparent = true
-      // 地形开启时平地必须隐藏（两层地面会重叠）；关闭地形后按滑杆恢复
-      ground.visible = t < 0.999 && !terrainMesh
+      syncGroundVisibility()
       mat.needsUpdate = true
       // 地形材质跟随「地面透明度」（2026-11-21 用户要求）：滑杆对地形同样生效
       if (terrainMesh) {
@@ -1432,7 +1261,6 @@ function initScene(container: HTMLElement): void {
         tm.opacity = 1 - t
         tm.transparent = true
         tm.depthWrite = false
-        terrainMesh.visible = t < 0.999
         tm.needsUpdate = true
       }
       if (out) out.textContent = `${Math.round(t * 100)}%`
@@ -1660,11 +1488,15 @@ function syncSpringAnimated(clip?: THREE.AnimationClip | null): void {
  * 为什么要这个：改了十几轮转换参数，工坊配置里 `model` 一直指向老文件，
  * 显示效果当然「和原模型几乎无差别」。界面上看不出在播哪一份，就没法排查。
  */
-function hudFile(text: string): void {
+function hudFile(text: string, missing: string[] = []): void {
   const el = document.getElementById('hud-file')
   if (el) el.textContent = text
   const summary = document.getElementById('hud-summary')
-  if (summary) summary.textContent = text === '未载入' ? '模型信息' : `模型信息 · ${text}`
+  if (summary) {
+    summary.textContent = text === '未载入' ? '模型信息' : `模型信息 · ${text}`
+    summary.title = missing.length ? '缺少底色贴图的材质\n' + missing.join('\n') : ''
+    if (missing.length) summary.textContent += ` · ${missing.length} 个材质缺底色贴图`
+  }
 }
 
 /**
@@ -1725,9 +1557,11 @@ function adoptModel(gltf: GLTF, label: string): void {
   headFins = null
   springStartup = null
   legIK = null
-  if (activeModel) releaseWorkshopGltf(activeModel, gltf)
+  if (activeModel) releaseWorkshopGltf(activeModel, gltf, scene.environment)
   activeModel = gltf
   modelRoot = gltf.scene
+  splitSpine = hasSplitSpine(modelRoot)
+  prioritizeDamageSurfaces(modelRoot)
   // 记住初始姿态，供「复位」使用
   modelHome.rot.copy(modelRoot.rotation)
   modelHome.pos.copy(modelRoot.position)
@@ -1738,6 +1572,7 @@ function adoptModel(gltf: GLTF, label: string): void {
   // 这里把所有贴图开到硬件上限，且确保 mipmap 开启。
   const maxAniso = renderer.capabilities.getMaxAnisotropy()
   let texCount = 0
+  const missingColors = new Set<string>()
   modelRoot.traverse((o) => {
     const m = o as THREE.Mesh
     if (m.isMesh) m.frustumCulled = false // 蒙皮网格包围球按绑定姿势算，动作姿势会被误剔除
@@ -1746,23 +1581,45 @@ function adoptModel(gltf: GLTF, label: string): void {
     const list = Array.isArray(mats) ? mats : [mats]
     for (const mat of list) {
       // 特效/眼部透明层修复（2026-11-19，078 反馈「眼部透明部分导成白模」）：
-      // BLEND + 白色 + 无 baseColor 贴图的材质（eye_lens / tear / Fake_InnerEmit /
+      // BLEND + 白色 + 无 baseColor 贴图的材质（eye_lens / tear /
       // cornea / eyeline）在 three 里会被渲染成白色半透明覆盖层。这些在游戏里是
       // 「内部发光/透明叠加」，改成加色混合 + 不写深度即可去掉白模。
       {
         const sm = mat as THREE.MeshStandardMaterial
         const smName = sm.name || ''
+        if (sm.userData.mhwsMissingBaseColor) missingColors.add(smName)
+        // Keep the mesh and skin intact. Part visibility updates operate on
+        // objects, so suppress only this material, including on shared meshes.
+        const volume = sm.userData.mhwsVolumeEmission
+        const legacyVolume = !volume && sm.transparent && !sm.map && !sm.emissiveMap
+          && Math.abs(sm.opacity - 0.06) < 1e-5 && sm.color.getHex() === 0xffffff
+          && /(?:^|_)Fake_?InnerEmit(?:_|$)|^Mat_[LR]_GuardianLight$|^ch07_901_0230_core$|^ch07_902_0160_fakeemi$/i.test(smName)
+        if (legacyVolume || /(?:^|[\\/])Simple_VolumeBlend_Emit_ViewOffset\.mmtr$/i.test(volume?.mmtr ?? '')) {
+          sm.visible = false
+          continue
+        }
+        if (sm.userData.riseFurCoat || (sm.userData.riseFurComb && sm.userData.riseFurShell)) {
+          // 两面共享顺毛法线。毛卡弯折时随朝向翻转法线会产生整块暗斑。
+          sm.customProgramCacheKey = () => 'riseFurComb'
+          sm.onBeforeCompile = shader => {
+            shader.fragmentShader = shader.fragmentShader.replace(
+              '#include <normal_fragment_begin>',
+              '#include <normal_fragment_begin>\n#ifdef DOUBLE_SIDED\nnormal *= faceDirection;\n#endif',
+            )
+          }
+        }
+        // Wilds uses ADD both for effects and for additional solid geometry.
+        // The 160 blades and tentacles have opaque ATOS coverage. Preserve
+        // the imported depth and surface settings, including authored emission.
+        const solidPart = /^ch90_160_(?:0000|5000)_(?:(?:[LR]_U_)?Blade|[LR]_[UL]_Tentacles)_ADD$/i.test(smName)
+        const hairCard = sm.alphaTest > 0 && /_(?:hair|feather[0-9]*)_ADD$/i.test(smName)
+        const additiveOverlay = /_ADD$/i.test(smName) && !/fur/i.test(smName) && !solidPart && !hairCard
         if (sm.transparent && !sm.map
           && /eye_lens|tear|inneremit|cornea|eyeline/i.test(smName)) {
           sm.blending = THREE.AdditiveBlending
           sm.depthWrite = false
           sm.needsUpdate = true
-        } else if ((/_ADD$/i.test(smName) && !/fur/i.test(smName)) || /^taralp_/i.test(smName)) {
-          // 焦油/污渍「特效覆盖层」（tar_*_ADD / taralp_*）：游戏里走 ADD 加色混合，
-          // glTF 不支持该混合模式（只有 OPAQUE/MASK/BLEND），导出后成了不透明片。
-          // ⚠️ Wilds 的毛片材质名以 _ADD 结尾（goa_Fur*_Mat__P_chara_ADD）但不是加色层：
-          // 它们是带贴图/alphaMask 的普通毛片，误设 AdditiveBlending 会把整只毛发变白。
-          // 渲染层改成 AdditiveBlending，去掉「白模/反光块」感。
+        } else if (additiveOverlay || /^taralp_/i.test(smName)) {
           sm.blending = THREE.AdditiveBlending
           sm.depthWrite = false
           sm.needsUpdate = true
@@ -1776,9 +1633,7 @@ function adoptModel(gltf: GLTF, label: string): void {
           sm.needsUpdate = true
         }
         if (/^Fake_InnerEmit|^Slinger_Fake_InnerEmit/i.test(smName)) {
-          // 内部发光假体：材质名证明它是「内部发光」材质（ADD/发光语义），但
-          // 「默认隐藏」需要 .user.3 的 cGroupCondition 数据支撑——078 的 user.3
-          // 解包目录缺失，暂不做隐藏，交给部件面板/后续数据决定。
+          // 带实际表面贴图等未命中体积判据的旧材质仍沿用原显示逻辑。
           sm.transparent = true
           sm.depthWrite = false
           sm.needsUpdate = true
@@ -1950,7 +1805,7 @@ function adoptModel(gltf: GLTF, label: string): void {
   frameModel(gltf.animations[0] ?? null)
   setStatus(`${label} 已载入（自带 ${gltf.animations.length} 个动作）`)
   hudFile(`${label} · ${gltf.animations.length} 个动作`
-    + (spring ? ` · 弹骨 ${spring.count} 链` : ' · 无弹骨'))
+    + (spring ? ` · 弹骨 ${spring.count} 链` : ' · 无弹骨'), [...missingColors])
   playClip(gltf.animations[0]?.name ?? null)
   renderList()
   // 实时参数面板：初值全部取自**模型里已有的值**（转换时从 .mrl3 读出来的
@@ -2107,77 +1962,78 @@ varying vec2 vReUv1;
 interface PartGroup {
   vis: number
   lid: boolean
+  broken: boolean
+  alternate?: number
   objs: THREE.Object3D[]
 }
 let partGroups: PartGroup[] = []
 const hiddenGroups = new Set<number>()
-
-/**
- * 破坏状态：0=正常（隐藏 viscon >=200 的损伤部件） 1=显示损伤
- *
- * ⚠️ visconGroupNum **不是**破坏等级，而是「可见性条件」编号：
- *   - 0       主体
- *   - 1~3     附加层（多壳毛发 shellfur / Fur）
- *   - 100~199 **正常细节补片**（翅膀补片等，必须显示，否则模型破洞）
- *   - >=200   **损伤/破坏部位**（Mat_damage / PB / PartsBreak）
- *
- * 第一版把 >=100 都当破坏变体删掉，导致翅膀出洞 —— 已修正为只处理 >=200。
- */
 let breakLevel = 0
 const BREAK_LABELS = ['正常', '显示损伤']
 
-function breakVisible(vis: number): boolean {
-  if (vis < 200) return true                 // 主体 + 毛发层 + 细节补片：始终显示
-  return breakLevel >= 1                     // 只有 >=200 受开关控制
+function setPartVisible(g: PartGroup, on: boolean): void {
+  if (on) hiddenGroups.delete(g.vis)
+  else hiddenGroups.add(g.vis)
+  if (g.alternate !== undefined) {
+    if (on) hiddenGroups.add(g.alternate)
+    else hiddenGroups.delete(g.alternate)
+  }
 }
 
 export function setBreakLevel(level: number): void {
-  breakLevel = Math.max(0, Math.min(1, level | 0))
-  for (const g of partGroups) {
-    if (g.vis < 200) continue                // 正常部件不参与切换
-    if (breakVisible(g.vis)) hiddenGroups.delete(g.vis)
-    else hiddenGroups.add(g.vis)
-  }
+  for (const g of partGroups) if (g.broken) setPartVisible(g, level >= 1)
   applyPartVisibility()
   renderPartPanel()
-  const btn = document.getElementById('lv-break')
-  if (btn) btn.textContent = `破坏部位: ${BREAK_LABELS[breakLevel]}`
-  console.log('[studio] breakLevel=', breakLevel, BREAK_LABELS[breakLevel])
 }
 
 export function toggleBreak(): void {
-  setBreakLevel(breakLevel >= 1 ? 0 : 1)
+  setBreakLevel(breakLevel === 1 ? 0 : 1)
 }
 
 function collectPartGroups(): void {
   partGroups = []
   hiddenGroups.clear()
+  breakLevel = 0
   if (!modelRoot) return
   const byVis = new Map<number, PartGroup>()
   modelRoot.traverse((o) => {
-    const ud = (o.userData || {}) as Record<string, unknown>
-    if (ud.visibleCondition === undefined) return
-    const vis = Number(ud.visibleCondition)
+    const ud = o.userData
+    // Wilds exports predating node extras retained the group in the mesh name.
+    const legacy = /^Group_(\d+)_Sub_\d+/.exec(o.name)
+    const vis = Number(ud.visibleCondition ?? legacy?.[1])
+    if (!Number.isInteger(vis) || vis < 0) return
     let g = byVis.get(vis)
     if (!g) {
-      g = { vis, lid: false, objs: [] }
+      g = { vis, lid: false, broken: vis >= 200 && vis < 250, objs: [] }
       byVis.set(vis, g)
     }
     g.objs.push(o)
-    if (ud.pet === 'eyelid') g.lid = true
+    if (ud.pet === 'eyelid' && vis > 0 && vis < 100) g.lid = true
+    if (ud.breakPart === true && vis !== 0) g.broken = true
   })
   partGroups = Array.from(byVis.values()).sort((a, b) => a.vis - b.vis)
-  // 眼皮默认隐藏：不隐藏的话模型看起来永远闭眼
-  for (const g of partGroups) if (g.lid || g.vis >= 200) hiddenGroups.add(g.vis)
+  // A separately exported break fragment has no intact state to switch to.
+  if (partGroups.every(g => g.broken)) for (const g of partGroups) g.broken = false
+  for (const g of partGroups) {
+    if (g.lid || g.broken) hiddenGroups.add(g.vis)
+    if (!g.broken) continue
+    const other = byVis.get(g.objs[0].userData.intactGroup)
+    if (!other || other.vis === 0 || other.broken || other.lid || other.alternate !== undefined) continue
+    g.alternate = other.vis
+    other.alternate = g.vis
+  }
   applyPartVisibility()
-  const btn = document.getElementById('lv-break')
-  if (btn) btn.textContent = `破坏部位: ${BREAK_LABELS[breakLevel]}`
+}
+
+function hasEmission(o: THREE.Object3D): boolean {
+  const m = (o as THREE.Mesh).material
+  return !!m && (Array.isArray(m) ? m : [m]).some(mat => !!mat.userData.mhwEmission)
 }
 
 function applyPartVisibility(): void {
+  const solo = inputEl('lv-emit-solo').checked
   for (const g of partGroups) {
-    const on = !hiddenGroups.has(g.vis)
-    for (const o of g.objs) o.visible = on
+    for (const o of g.objs) o.visible = solo ? hasEmission(o) : !hiddenGroups.has(g.vis)
   }
 }
 
@@ -2185,44 +2041,75 @@ function renderPartPanel(): void {
   const box = $('lv-parts')
   if (!box) return
   box.replaceChildren()
-  const note = $('lv-parts-note')
-  if (note) {
-    note.textContent = partGroups.length
-      ? `${partGroups.length} 组 · 来自 mod3 visibleCondition`
-      : '没有部件信息（旧版转换的 GLB？重新转换一次或改用「预览原模型」）'
-  }
+  const solo = inputEl('lv-emit-solo').checked
+  const damage = partGroups.filter(g => g.broken)
+  const active = damage.filter(g => !hiddenGroups.has(g.vis)).length
+  breakLevel = !active ? 0 : active === damage.length ? 1 : 2
+  const btn = $('lv-break') as HTMLButtonElement
+  btn.disabled = !damage.length || solo
+  btn.textContent = '破坏部位: ' + (BREAK_LABELS[breakLevel] ?? '部分')
+  $('lv-parts-note').textContent = partGroups.length
+    ? `${partGroups.length} 组 · 破损 ${active}/${damage.length}`
+    : '无可切换的部件信息'
   for (const g of partGroups) {
     const row = document.createElement('label')
     row.className = 'lv-part'
     const cb = document.createElement('input')
     cb.type = 'checkbox'
-    cb.checked = !hiddenGroups.has(g.vis)
+    cb.disabled = solo
+    cb.checked = g.objs.some(o => o.visible)
     const nm = document.createElement('span')
     nm.className = 'pn'
-    // 组号语义：
-    //   0   = 主体
-    //   1~3 = 附加层（多壳毛发 shellfur / Fur）
-    //   >=100 = 破坏变体（100~199 轻破坏，>=200 重破坏/损伤）
-    nm.textContent = g.lid
-      ? '眼皮（眨眼）'
-      : g.vis === 0
-        ? '主体（始终显示）'
-        : g.vis <= 3
-          ? `毛发层 ${g.vis}`
-          : g.vis < 200
-            ? `细节补片 ${g.vis}`
-            : `损伤/破坏 ${g.vis}`
+    const kind = g.lid ? '眼皮' : g.broken ? '破损' : g.alternate !== undefined ? '完整'
+      : g.objs.some(hasEmission) ? '特殊发光层' : g.vis === 0 ? '主体' : '附加部件'
+    nm.textContent = `${kind} ${g.vis}` + (g.alternate !== undefined ? ` ↔ ${g.alternate}` : '')
+    row.title = g.objs.map(o => o.name + (o.userData.sourcePart != null ? ` · I${o.userData.sourcePart}` : '')).join('\n')
     const pv = document.createElement('span')
     pv.className = 'pv'
     pv.textContent = `${g.objs.length} 件`
     cb.addEventListener('change', () => {
-      if (cb.checked) hiddenGroups.delete(g.vis)
-      else hiddenGroups.add(g.vis)
+      setPartVisible(g, cb.checked)
       applyPartVisibility()
+      renderPartPanel()
     })
     row.append(cb, nm, pv)
     box.appendChild(row)
   }
+}
+
+function initEmissionPreview(): void {
+  const box = $('lv-emission')
+  const select = $('lv-emit-slot') as HTMLSelectElement
+  const solo = inputEl('lv-emit-solo')
+  solo.checked = false
+  select.replaceChildren(new Option('静态材质', ''))
+  const mats = matSnaps.filter(s => s.mat.userData.mhwEmission?.shader === 'CBMhMaterialEM105Local')
+  box.hidden = !mats.length
+  if (!mats.length) {
+    select.onchange = solo.onchange = null
+    return
+  }
+  const info = mats[0].mat.userData.mhwEmission
+  const colors = Array.isArray(info.colors) ? info.colors : []
+  for (const entry of colors) {
+    if (!Number.isInteger(entry?.slot) || typeof entry.rgba !== 'string' || !/^[a-f\d]{8}$/i.test(entry.rgba)) continue
+    const rgb = '#' + entry.rgba.slice(0, 6)
+    select.add(new Option(`TIML ${entry.slot} · ${rgb.toUpperCase()}`, rgb))
+  }
+  $('lv-emit-note').textContent = select.options.length > 1
+    ? '源文件发光色预览，亮度为近似值。可单独查看内部部件。'
+    : '未读取到匹配的发光轨道。请检查同名 .timl 文件。'
+  const applyEmission = () => {
+    for (const { mat } of mats) {
+      if (mat.userData.mhwEmission.target === info.target) mat.emissive?.set(select.value || '#000000')
+    }
+  }
+  select.onchange = applyEmission
+  solo.onchange = () => {
+    applyPartVisibility()
+    renderPartPanel()
+  }
+  applyEmission()
 }
 
 let blinkTimer = 0
@@ -2243,12 +2130,87 @@ interface MatSnap {
   metal: number
   rough: number
   nrm: number
+  normalYSign: number
   opacity: number
   trans: number | null
   side: THREE.Side
 }
 let matSnaps: MatSnap[] = []
+const furEdge = { value: 0.5 }
+const showFurLocks = { value: false }
 
+function installFurEdge(mat: THREE.MeshStandardMaterial): void {
+  if (mat.userData.riseFurCoat && renderer.getContext().getContextAttributes()?.antialias) {
+    // Resolve overlapping cards per sample instead of blending every rear layer.
+    mat.alphaToCoverage = true
+    mat.depthWrite = true
+    mat.blending = THREE.NoBlending
+  }
+  const previous = mat.onBeforeCompile.bind(mat)
+  const key = mat.customProgramCacheKey()
+  mat.customProgramCacheKey = () => key + (mat.userData.riseFurFade ? '|em071Fade' : mat.userData.riseFurCoat ? '|em071Coat' :
+    mat.userData.riseFurCarrier ? '|em071Carrier' : '|em071FurEdge')
+  mat.onBeforeCompile = (shader, renderer) => {
+    previous(shader, renderer)
+    shader.uniforms.uFurEdge = furEdge
+    if (mat.userData.riseFurCarrier) {
+      // 抑制底片的整片镜面亮带，关闭毛束时恢复原材质。
+      shader.uniforms.uShowFurLocks = showFurLocks
+      shader.fragmentShader = 'uniform bool uShowFurLocks;\n' + shader.fragmentShader.replace(
+        '#include <roughnessmap_fragment>',
+        `#include <roughnessmap_fragment>
+        if (uShowFurLocks) {
+          roughnessFactor = max(roughnessFactor, 0.82);
+          diffuseColor.rgb *= 0.60;
+        }`,
+      )
+    }
+    if (mat.userData.riseFurCoat) {
+      // UV1 is local to each connected card, independent of atlas rotation.
+      shader.vertexShader = '#ifndef USE_UV1\nattribute vec2 uv1;\n#endif\nvarying vec2 vCoat;\n' +
+        shader.vertexShader.replace('#include <uv_vertex>', '#include <uv_vertex>\nvCoat = uv1;')
+      shader.fragmentShader = 'uniform float uFurEdge;\nvarying vec2 vCoat;\n' + shader.fragmentShader.replace(
+        '#include <alphatest_fragment>',
+        `if (uFurEdge > 0.0) {
+          float side = min(vCoat.x, 1.0 - vCoat.x);
+          float edge = 1.0 - smoothstep(0.0, 0.18, side);
+          // Vary the cut along the hair direction. Filter small tufts at distance.
+          float x = vCoat.x * 43.0 + 0.52 * sin(5.0 * vCoat.y + 3.0 * vCoat.x);
+          float footprint = fwidth(x);
+          float tuft = fract(sin(dot(floor(vec2(x, x * 0.24)), vec2(12.9898,78.233))) * 43758.5453);
+          tuft = mix(tuft, 0.5, smoothstep(0.45, 1.6, footprint));
+          float tip = smoothstep(0.40 + tuft * 0.30, 1.04, vCoat.y);
+          float cutoff = uFurEdge + (1.0 - uFurEdge) * (0.45 * edge + 0.45 * tip + 0.22 * (tuft - 0.5));
+          float aa = clamp(fwidth(diffuseColor.a) * 0.5, 0.06, 0.22);
+          diffuseColor.a *= smoothstep(cutoff - aa, cutoff + aa, diffuseColor.a);
+          diffuseColor.a *= (1.0 - 0.86 * edge) * (1.0 - tip);
+          ${mat.userData.riseFurFade ? `
+          // Let the curved fibres carry the contour at grazing angles.
+          float facing = abs(dot(normalize(vNormal), normalize(vViewPosition)));
+          diffuseColor.a *= mix(0.58, 1.0, smoothstep(0.0, 0.35, facing));
+          diffuseColor.a *= smoothstep(0.0, 0.08 + 0.12*tuft, vCoat.y);
+          diffuseColor.a *= 1.0 - smoothstep(0.62 + 0.18*tuft, 1.0, vCoat.y);
+          ` : ''}
+          diffuseColor.rgb *= 0.83 + 0.34 * tuft;
+          if (diffuseColor.a < 0.01) discard;
+        }
+        #include <alphatest_fragment>`,
+      )
+      return
+    }
+    // 在贴图过滤之后处理低透明度重叠，保留毛尖渐变。0 完全旁路。
+    shader.fragmentShader = 'uniform float uFurEdge;\n' + shader.fragmentShader.replace(
+      '#include <alphatest_fragment>',
+      `if (uFurEdge > 0.0) {
+        if (diffuseColor.a <= uFurEdge) discard;
+        diffuseColor.a *= smoothstep(uFurEdge, 1.0, diffuseColor.a);
+      }
+      #include <alphatest_fragment>`,
+    )
+  }
+}
+
+let useMaterialPbrScales = false
 const isOverlayMat = (name: string): boolean => {
   const n = (name || '').toLowerCase()
   return n.endsWith('_blendlayer') || n.endsWith('_icelayer')
@@ -2256,20 +2218,51 @@ const isOverlayMat = (name: string): boolean => {
 
 function collectMatSnaps(): void {
   matSnaps = []
+  useMaterialPbrScales = false
+  const furRow = document.getElementById('lv-fur-row')
+  const edgeRow = $('lv-fur-edge-row')
+  edgeRow.style.display = 'none'
+  const edgeMaterials = new Set<THREE.Material>()
+  if (furRow) furRow.style.display = 'none'
   if (!modelRoot) return
   modelRoot.traverse((o) => {
     const m = o as THREE.Mesh
     if (!m.isMesh) return
+    if (m.userData.pet === 'part' && Number.isInteger(m.userData.sourcePart)) useMaterialPbrScales = true
     const mats = Array.isArray(m.material) ? m.material : [m.material]
     for (const raw of mats) {
       const mat = raw as THREE.MeshStandardMaterial
       const phys = mat as THREE.MeshPhysicalMaterial
+      if (mat.userData.risePackedNormal) useMaterialPbrScales = true
+      // The dark dielectric wing relies on studio reflections for its flow.
+      // Match the isolated plugin reference without changing scene lighting.
+      if (mat.userData.riseWingNormal && scene.environment) {
+        mat.envMap = scene.environment
+        mat.envMapIntensity = 1.65
+      }
+      // Sorting the overlapping lock and coat bounds by camera distance
+      // can swap entire layers on rotation. Resolve the textured coat last,
+      // leaving fine strands visible through its cutouts and beyond the rim.
+      if (mat.userData.riseFurCoat && /^em071_fur0[12]_coat$/i.test(mat.name)) {
+        m.renderOrder = 1
+      }
+      if (mat.userData.riseFurComb && /^em071_fur02_locks$/i.test(mat.name)) {
+        // Limit accumulated opacity where folded wing fans overlap.
+        mat.opacity = Math.min(mat.opacity, 0.43)
+      }
+      if (furRow && mat.userData.riseFurShell) furRow.style.display = ''
+      if (mat.transparent && mat.map && /^em071_fur0[12](_coat)?$/i.test(mat.name) && !edgeMaterials.has(mat)) {
+        edgeMaterials.add(mat)
+        installFurEdge(mat)
+        edgeRow.style.display = ''
+      }
       matSnaps.push({
         mat,
         isOverlay: isOverlayMat(mat.name),
         metal: typeof mat.metalness === 'number' ? mat.metalness : 1,
         rough: typeof mat.roughness === 'number' ? mat.roughness : 1,
         nrm: mat.normalScale ? mat.normalScale.x : 1,
+        normalYSign: mat.normalScale?.y < 0 ? -1 : 1,
         opacity: typeof mat.opacity === 'number' ? mat.opacity : 1,
         trans: typeof phys.transmission === 'number' ? phys.transmission : null,
         side: mat.side,
@@ -2298,9 +2291,12 @@ function initLive(): void {
   const transMax = Math.max(0, ...matSnaps.map((s) => s.trans ?? 0))
   setSlider('lv-blend', overlays.length ? overlays[0].opacity : 0)
   setSlider('lv-normal', base.nrm)
-  setSlider('lv-metal', base.metal)
-  setSlider('lv-rough', base.rough)
+  // MHW can start with a fake eye whose two coefficients are both zero.
+  setSlider('lv-metal', useMaterialPbrScales ? 1 : base.metal)
+  setSlider('lv-rough', useMaterialPbrScales ? 1 : base.rough)
   setSlider('lv-trans', 1)
+  setSlider('lv-fur-edge', 0.5)
+  furEdge.value = 0.5
   inputEl('lv-blend').disabled = overlays.length === 0
   inputEl('lv-trans').disabled = transMax <= 0.001
   ;(inputEl('lv-double') as HTMLInputElement).checked = base.side === THREE.DoubleSide
@@ -2312,6 +2308,7 @@ function initLive(): void {
   const smLab = document.getElementById('lv-smooth-v')
   if (smLab) smLab.textContent = Number(sm.value) <= 0 ? '关' : `${sm.value}ms`
   $('live-src').textContent = transMax > 0.001 ? `mrl3 · 透射 ${transMax.toFixed(2)}` : 'mrl3 参数'
+  initEmissionPreview()
   applyLive()
 }
 
@@ -2324,8 +2321,16 @@ function applyLive(): void {
   const mul = Number(inputEl('lv-trans').value)
   const dbl = (inputEl('lv-double') as HTMLInputElement).checked
   const side = dbl ? THREE.DoubleSide : THREE.FrontSide
+  showFurLocks.value = inputEl('lv-fur-shells').checked
   for (const s of matSnaps) {
     const mat = s.mat
+    if (mat.userData.riseFurShell) mat.visible = inputEl('lv-fur-shells').checked
+    if (mat.userData.riseFurCoverage) mat.vertexColors = showFurLocks.value
+    if (mat.userData.riseFurCoat) mat.visible = showFurLocks.value
+    if (mat.userData.riseFringeFallback) {
+      mat.visible = !showFurLocks.value
+      mat.opacity = mat.visible ? 1 : 0
+    }
     if (s.isOverlay) {
       // 叠加层：baseColorFactor.a 是浓度上限，真实分布来自 COLOR_0
       mat.opacity = blend
@@ -2333,18 +2338,19 @@ function applyLive(): void {
       mat.depthWrite = false
     } else {
       // metalness / roughness 是 glTF 的乘数，会与 RMT 贴图相乘 —— 改它正好
-      mat.metalness = metal
-      mat.roughness = rough
+      mat.metalness = useMaterialPbrScales || mat.userData.riseFurShell ? s.metal * metal : metal
+      mat.roughness = useMaterialPbrScales ? s.rough * rough : rough
     }
-    if (mat.normalMap) mat.normalScale.set(nrm, nrm)
+    // Preserve GLTFLoader's tangent handedness for the verified Rise packed maps.
+    if (mat.normalMap && (mat.userData.risePackedNormal || mat.userData.riseWingNormal)) mat.normalScale.set(nrm, s.normalYSign * nrm)
+    else if (mat.normalMap) mat.normalScale.setScalar(mat.userData.riseFurCarrier && showFurLocks.value ? nrm * .3 : nrm)
     if (s.trans !== null) (mat as THREE.MeshPhysicalMaterial).transmission = s.trans * mul
     mat.side = side
     mat.needsUpdate = true
   }
 }
 
-/** 实时面板 → 导出参数。金属度/粗糙度滑块显示的是**绝对值**，而 convert.py 要的是
- *  乘在 mrl3 值上的倍率，这里除回加载时的快照值（快照为 0 时倍率无意义，按 1 处理）。 */
+/** MHW 直接传每个材质的相对倍率。其他模型沿用绝对值滑块。 */
 function liveValues(): {
   blend: number
   normal: number
@@ -2360,8 +2366,8 @@ function liveValues(): {
   return {
     blend: Number(inputEl('lv-blend').value),
     normal: Number(inputEl('lv-normal').value),
-    metalScale: base && base.metal > 0.01 ? metal / base.metal : 1,
-    roughScale: base && base.rough > 0.01 ? rough / base.rough : 1,
+    metalScale: useMaterialPbrScales ? metal : base && base.metal > 0.01 ? metal / base.metal : 1,
+    roughScale: useMaterialPbrScales ? rough : base && base.rough > 0.01 ? rough / base.rough : 1,
     transmissionScale: Number(inputEl('lv-trans').value),
     doubleSided: (inputEl('lv-double') as HTMLInputElement).checked,
     smoothMs: Number(inputEl('lv-smooth').value),
@@ -2391,7 +2397,7 @@ function adoptSelection(gltf: GLTF, label: string, nextCatalog: Catalog | null, 
 async function fetchGlbInfo(path: string): Promise<GlbInfo | null> {
   if (!serverOk) return null
   try {
-    const res = await fetch(abs(`api/glb-info?path=${encodeURIComponent(path)}`), { cache: 'no-store' })
+    const res = await studioRequest(`api/glb-info?path=${encodeURIComponent(path)}`, { cache: 'no-store' })
     return res.ok ? await res.json() as GlbInfo : null
   } catch {
     return null
@@ -2424,7 +2430,7 @@ async function previewGlb(path: string, selected = false, selection = beginModel
     if (selection !== modelSelection) return { status: 'superseded', selection }
     setStatus('加载模型…（原尺寸贴图的 GLB 可能 80 MB 以上，稍等）')
     const info = fetchGlbInfo(clean)
-    const res = await fetch(abs(`api/file?path=${encodeURIComponent(clean)}`), { cache: 'no-store' })
+    const res = await studioRequest(`api/file?path=${encodeURIComponent(clean)}`, { cache: 'no-store' })
     if (!res.ok) throw new Error(`HTTP ${res.status}`)
     const buf = await res.arrayBuffer()
     if (selection !== modelSelection) return { status: 'superseded', selection }
@@ -2578,13 +2584,15 @@ function playClip(key: string | null, audioOptions?: { keepOneShots?: boolean })
   // 清理上一动作的 swing/速度/父骨历史，静态姿势不能继承旧物理偏转。
   headFins?.selectClip(clips.get(key) ?? clip)
   spring?.reset()
-  const fade = transitionSecFor(currentKey, key)
+  const fade = splitSpine ? 0 : transitionSecFor(currentKey, key)
   headFinsReadyAt = mixer.time + fade
-  if (currentAction) currentAction.fadeOut(fade)
+  if (splitSpine) mixer.stopAllAction()
+  else currentAction?.fadeOut(fade)
   const action = mixer.clipAction(clip)
   action.reset()
   configureClipLoop(action, loopOn)
-  action.fadeIn(fade)
+  if (splitSpine) action.setEffectiveWeight(1)
+  else action.fadeIn(fade)
   action.play()
   syncSpringAnimated(clip)
   currentAction = action
@@ -2668,19 +2676,33 @@ function isFaceSet(name: string): boolean {
   return name.toLowerCase().endsWith('_fs')
 }
 
-function displayName(key: string): string {
-  return names[key]?.trim() || key
+function motionAlias(key: string): string {
+  const value = names[key]
+  return typeof value === 'string' ? value.trim() : ''
 }
 
 function renderList(): void {
   const box = $('motion-list')
   const q = inputEl('search').value.trim().toLowerCase()
   box.replaceChildren()
+  const matches = (key: string) =>
+    !q || key.toLowerCase().includes(q) || motionAlias(key).toLowerCase().includes(q)
+  function appendMotion(key: string, meta = ''): void {
+    const alias = motionAlias(key)
+    const item = document.createElement('div')
+    item.className = 'motion-item' + (key === selectedKey ? ' active' : '')
+    item.title = key
+    item.innerHTML =
+      `<span class="name ${alias ? 'renamed' : ''}">${escapeHtml(alias || key)}</span>` +
+      meta + (alias ? '<span class="badge">已命名</span>' : '')
+    item.addEventListener('click', () => selectMotion(key))
+    box.appendChild(item)
+  }
 
   // 当前预览模型自带的动作：单独一组放最上面，不依赖动作库 catalog
   if (currentModelAnims.length) {
     const MODEL_KEY = '__model__'
-    const shown = currentModelAnims.filter((n) => !q || n.toLowerCase().includes(q))
+    const shown = currentModelAnims.filter(matches)
     const open = !collapsedSets.has(MODEL_KEY) || Boolean(q)
     if (shown.length) {
       const head = document.createElement('div')
@@ -2696,13 +2718,7 @@ function renderList(): void {
       })
       box.appendChild(head)
       if (open) {
-        for (const n of shown) {
-          const item = document.createElement('div')
-          item.className = 'motion-item' + (n === selectedKey ? ' active' : '')
-          item.textContent = n
-          item.addEventListener('click', () => selectMotion(n))
-          box.appendChild(item)
-        }
+        for (const n of shown) appendMotion(n)
       }
     }
   }
@@ -2710,12 +2726,7 @@ function renderList(): void {
   if (!catalog) return
   for (const set of catalog.sets) {
     if (isFaceSet(set.set)) continue
-    const items = set.motions.filter(
-      (m) =>
-        !q ||
-        m.key.toLowerCase().includes(q) ||
-        (names[m.key] ?? '').toLowerCase().includes(q),
-    )
+    const items = set.motions.filter((m) => matches(m.key))
     if (q && items.length === 0) continue
     const loaded = loadedSets.has(set)
     // 搜索时强制展开，否则搜到的东西被折叠起来会让人以为没结果
@@ -2743,16 +2754,8 @@ function renderList(): void {
     box.appendChild(head)
     if (!open) continue
     for (const m of items) {
-      const item = document.createElement('div')
-      item.className = 'motion-item' + (m.key === selectedKey ? ' active' : '')
-      const renamed = Boolean(names[m.key]?.trim())
-      item.innerHTML =
-        `<span class="name ${renamed ? 'renamed' : ''}">${escapeHtml(displayName(m.key))}</span>` +
-        `<span class="meta">${m.secs}s</span>` +
-        (m.loop ? '<span class="badge">循环</span>' : '') +
-        (renamed ? '<span class="badge">已命名</span>' : '')
-      item.addEventListener('click', () => selectMotion(m.key))
-      box.appendChild(item)
+      appendMotion(m.key, `<span class="meta">${m.secs}s</span>` +
+        (m.loop ? '<span class="badge">循环</span>' : ''))
     }
   }
 }
@@ -3103,8 +3106,10 @@ function bootstrap(): void {
       if (result.status !== 'committed' || result.selection !== modelSelection) return
       const clipQ = q.get('clip')
       if (clipQ && clips.has(clipQ)) {
+        const tQ = q.has('t') ? Number(q.get('t')) : NaN
+        // 指定停帧时，默认动作的淡出也会被冻结，须先清除其混合权重。
+        if (Number.isFinite(tQ)) mixer?.stopAllAction()
         playClip(clipQ)
-        const tQ = Number(q.get('t'))
         if (Number.isFinite(tQ) && currentAction && mixer) {
           // 冻结帧：停 mixer 时间而不是 action.paused（后者会让动画停写属性）
           const dur = currentAction.getClip().duration || tQ
@@ -3127,17 +3132,6 @@ function bootstrap(): void {
   // 浏览输入框为空时回填上次用过的目录（和选择器共用同一份记忆）
 
   // ------------------------------------------------------------ 模型转换面板
-  const native = (window as unknown as { pywebview?: { api?: Record<string, (v?: string) => Promise<unknown>> } }).pywebview
-  const nativeCall = async <T,>(m: string, arg?: string): Promise<T | null> => {
-    const fn = native?.api?.[m]
-    if (!fn) return null
-    try {
-      return (await fn(arg)) as T
-    } catch {
-      return null
-    }
-  }
-
   let lastConvert: { name?: string; out?: string; motionDir?: string } = {}
   let detectedModel: { dir: string; name: string } | undefined
   let manualOutputName = ''
@@ -3162,7 +3156,7 @@ function bootstrap(): void {
   async function ensureModelRoot(): Promise<string> {
     if (modelOutRoot) return modelOutRoot
     try {
-      const r = await (await fetch(abs('api/glb-models'), { cache: 'no-store' })).json() as Record<string, unknown>
+      const r = await studioJson('api/glb-models', { cache: 'no-store' })
       modelOutRoot = String(r.modelRoot || '') || (r.root ? joinPath(String(r.root), '模型') : '')
     } catch { /* 保持空，后面会提示 */ }
     return modelOutRoot
@@ -3175,7 +3169,7 @@ function bootstrap(): void {
   async function detectModelFolder(dir: string): Promise<{
     ok: boolean; name: string; defaultOut: string; mrl3: number; tex: number; texPng: number; reason?: string
   }> {
-    const res = await fetch(abs(`api/detect?dir=${encodeURIComponent(dir)}`), { cache: 'no-store' })
+    const res = await studioRequest(`api/detect?dir=${encodeURIComponent(dir)}`, { cache: 'no-store' })
     if (!res.ok) throw new Error(`模型检测失败：HTTP ${res.status}`)
     return res.json()
   }
@@ -3311,15 +3305,12 @@ function bootstrap(): void {
       }
       try {
         await grantPath(dir, 'read-dir')
-        const r = (await (await fetch(abs('api/preview'), {
+        const r = (await studioJson('api/preview', {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({
             dir,
-            // 预览贴图：默认 512 + 快速编码；勾了「使用原图」才用原始分辨率
-            texSize: (document.getElementById('cv-orig-tex') as HTMLInputElement | null)?.checked
-              ? 0
-              : 512,
+            texSize: Number(inputEl('cv-preview-size').value),
             materialExt: (inputEl('cv-ext') as HTMLInputElement).checked,
             blendStrength: Number(inputEl('cv-blend').value),
             // 预览固定不平滑：平滑交给右下角的实时面板（默认取转换面板的 σ），
@@ -3327,7 +3318,7 @@ function bootstrap(): void {
             animSmoothMs: 0,
             animSpecs: specs,
           }),
-        })).json()) as {
+        })) as {
           ok: boolean; path?: string; cached?: boolean; secs?: number
           error?: string; log?: string
         }
@@ -3357,11 +3348,11 @@ function bootstrap(): void {
       $('cv-mot-list').innerHTML = ''
       $('btn-cv-dups').hidden = true
       try {
-        const r = (await (await fetch(abs('api/inspect'), {
+        const r = (await studioJson('api/inspect', {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ dir }),
-        })).json()) as InspectInfo & { error?: string }
+        })) as InspectInfo & { error?: string }
         if (!current()) return
         if (!r?.ok) {
           $('cv-model-sum').textContent = `读取失败：${r?.error ?? '未知错误'}`
@@ -3483,11 +3474,11 @@ function bootstrap(): void {
           }
           await grantPath(mod3, 'read-file')
           if (!current()) return
-          const scan = (await (await fetch(abs('api/scan-actions'), {
+          const scan = (await studioJson('api/scan-actions', {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
             body: JSON.stringify({ gen: 'mhw', mod3 }),
-          })).json()) as {
+          })) as {
             ok: boolean; error?: string
             groups?: Array<{ path: string; label: string; clips: Array<Record<string, unknown>> }>
           }
@@ -3512,11 +3503,11 @@ function bootstrap(): void {
         } else {
           await grantPath(lmt, 'read-file')
           if (!current()) return
-          const r = (await (await fetch(abs('api/motions'), {
+          const r = (await studioJson('api/motions', {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
             body: JSON.stringify({ mod3: source.mod3, lmt }),
-          })).json()) as { ok: boolean; motions?: MotionItem[]; error?: string }
+          })) as { ok: boolean; motions?: MotionItem[]; error?: string }
           if (!current()) return
           if (!r?.ok) {
             $('cv-mot-count').textContent = `读取失败：${r?.error ?? ''}`
@@ -3623,16 +3614,13 @@ function bootstrap(): void {
 
     async browse(): Promise<void> {
       // 1) 原生窗口（pywebview）有系统目录对话框，优先用它
-      const r = await nativeCall<unknown>('pick_folder')
-      if (typeof r === 'string' && r) {
+      const r = await pickNativeFolder()
+      if (r === '') return
+      if (r !== null) {
         inputEl('cv-dir').value = r
         setLastDir('cv-dir', r)
         await cv.detect()
         return
-      }
-      // pywebview 存在但调用失败：记一笔，继续走浏览器兜底
-      if (r && typeof r === 'object' && (r as { error?: string }).error) {
-        console.warn('[studio] pick_folder failed:', (r as { error: string }).error)
       }
       // 2) 浏览器形态没有原生对话框 → 用本地服务的目录浏览
       if (!serverOk) {
@@ -3709,8 +3697,8 @@ function bootstrap(): void {
     }
     try {
       await grantPath(extract, 'read-dir')
-      const r = await (await fetch(abs(`api/unpack-mod3?dir=${encodeURIComponent(extract)}`),
-        { cache: 'no-store' })).json() as Record<string, unknown>
+      const r = await studioJson(`api/unpack-mod3?dir=${encodeURIComponent(extract)}`,
+        { cache: 'no-store' }) as Record<string, unknown>
       const keep = cvMod3Pick.value
       cvMod3Pick.innerHTML = ''
       const ph = document.createElement('option')
@@ -3744,42 +3732,10 @@ function bootstrap(): void {
 
   // ---- 目录/文件选择器（浏览器形态下代替原生对话框）----
   /** cv-dir = 选原模型文件夹；cv-out = 选输出目录；model = 打开已有 GLB 预览；library = 选动作库目录 */
-  type BrowseMode = 'cv-dir' | 'cv-out' | 'model' | 'library'
   let bmDir = ''
   let bmMode: BrowseMode = 'cv-dir'
 
-  /** 记住每种选择器上次打开的目录，省得每次都从默认位置翻 */
-  const lastDirKey = (mode: BrowseMode): string => `motion-lastdir:${mode}`
-  /** 优先读后端 config（exe 里 localStorage 不持久），退回 localStorage */
-  const getLastDir = async (mode: BrowseMode): Promise<string> => {
-    try {
-      if (serverOk) {
-        const cfg = await readStudioConfig()
-        const v = cfg?.[lastDirKey(mode)]
-        if (typeof v === 'string' && v) return v
-      }
-    } catch {
-      /* 忽略 */
-    }
-    try {
-      return localStorage.getItem(lastDirKey(mode)) ?? ''
-    } catch {
-      return ''
-    }
-  }
-  /** 提交当前选择器的目录，同时写 localStorage 兜底 */
-  const setLastDir = (mode: BrowseMode, dir: string): void => {
-    if (!dir) return
-    try {
-      localStorage.setItem(lastDirKey(mode), dir)
-    } catch {
-      /* 隐私模式忽略 */
-    }
-    if (!serverOk) return
-    void writeStudioConfig({ [lastDirKey(mode)]: dir }).catch(e => {
-      setStatus(`选择器目录未保存：${e instanceof Error ? e.message : String(e)}`)
-    })
-  }
+  const { getLastDir, setLastDir } = createFolderHistory(setStatus)
 
   const bmPath = (): HTMLInputElement => $('bm-path') as HTMLInputElement
 
@@ -3843,7 +3799,7 @@ function bootstrap(): void {
   async function bmLoad(dir: string): Promise<void> {
     try {
       const ext = bmMode === 'model' ? '&ext=.glb,.gltf' : ''
-      const res = await fetch(abs(`api/browse?dir=${encodeURIComponent(dir)}${ext}`), {
+      const res = await studioRequest(`api/browse?dir=${encodeURIComponent(dir)}${ext}`, {
         cache: 'no-store',
       })
       const r = (await res.json()) as {
@@ -3928,7 +3884,7 @@ function bootstrap(): void {
       }
       try {
         await grantPath(libraryPath(bmDir, name), 'write-dir')
-        const res = await fetch(abs('api/mkdir'), {
+        const res = await studioRequest('api/mkdir', {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ parent: bmDir, name }),
@@ -3969,7 +3925,7 @@ function bootstrap(): void {
     if (!serverOk) return
     const version = ++pathsReadVersion
     try {
-      const res = await fetch(abs('api/paths'), { cache: 'no-store' })
+      const res = await studioRequest('api/paths', { cache: 'no-store' })
       const data = await res.json()
       if (!res.ok) throw new Error(data?.error || `HTTP ${res.status}`)
       if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('目录数据格式无效')
@@ -3991,9 +3947,8 @@ function bootstrap(): void {
     try {
       // 模型列表始终读取程序默认的 GLB 目录，不再使用旧 MHWS 模型目录字段。
       const dir = await ensureModelRoot()
-      const r = await (await fetch(
-        abs('api/glb-models' + (dir ? `?dir=${encodeURIComponent(dir)}` : '')),
-        { cache: 'no-store' })).json()
+      const r = await studioJson<{ models?: { path: string; name: string; bytes: number }[] }>('api/glb-models' + (dir ? `?dir=${encodeURIComponent(dir)}` : ''),
+        { cache: 'no-store' })
       const keep = glbPick.value
       glbPick.innerHTML = '<option value="">模型列表…</option>'
       for (const m of (r.models || [])) {
@@ -4142,7 +4097,7 @@ function bootstrap(): void {
     const version = ++pathsReadVersion
     savePaths.disabled = true
     try {
-      const res = await fetch(abs('api/paths'), {
+      const res = await studioRequest('api/paths', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
@@ -4175,8 +4130,8 @@ function bootstrap(): void {
       try {
         // 默认解包目录：MH-studio/MH/{MHW|MHR|MHWS}
         if (extractInput && !extractInput.value.trim() && !extractInput.dataset.dirty) {
-          const er = await (await fetch(abs(`api/default-extract-dir?gen=${gen}`),
-            { cache: 'no-store' })).json() as Record<string, unknown>
+          const er = await studioJson(`api/default-extract-dir?gen=${gen}`,
+            { cache: 'no-store' }) as Record<string, unknown>
           if (er?.dir) {
             extractInput.value = String(er.dir)
             extractInput.dispatchEvent(new Event('input'))
@@ -4184,8 +4139,8 @@ function bootstrap(): void {
         }
         // 游戏目录：自动在 Steam 库 / 常见盘符里找
         if (gameInput && !gameInput.value.trim() && !gameInput.dataset.dirty) {
-          const ar = await (await fetch(abs(`api/detect-game-auto?gen=${gen}`),
-            { cache: 'no-store' })).json() as Record<string, unknown>
+          const ar = await studioJson(`api/detect-game-auto?gen=${gen}`,
+            { cache: 'no-store' }) as Record<string, unknown>
           const cand = (ar?.candidates as Array<Record<string, unknown>> || [])[0]
           if (cand?.path) {
             gameInput.value = String(cand.path)
@@ -4231,8 +4186,8 @@ function bootstrap(): void {
       // 输入框为空：自动在 Steam 库 / 常见盘符里找游戏目录
       if (info) info.textContent = '自动检测游戏目录…'
       try {
-        const ar = await (await fetch(abs(`api/detect-game-auto?gen=${gen}`),
-          { cache: 'no-store' })).json() as Record<string, unknown>
+        const ar = await studioJson(`api/detect-game-auto?gen=${gen}`,
+          { cache: 'no-store' }) as Record<string, unknown>
         const cand = (ar?.candidates as Array<Record<string, unknown>> || [])[0]
         if (!cand?.path) {
           if (info) info.textContent = '没找到游戏目录，请手动填写'
@@ -4249,9 +4204,8 @@ function bootstrap(): void {
     if (info) info.textContent = '检测中…'
     try {
       await grantPath(dir, 'read-dir')
-      const r = await (await fetch(
-        abs(`api/detect-game?gen=${gen}&dir=${encodeURIComponent(dir)}`),
-        { cache: 'no-store' })).json() as Record<string, unknown>
+      const r = await studioJson(`api/detect-game?gen=${gen}&dir=${encodeURIComponent(dir)}`,
+        { cache: 'no-store' }) as Record<string, unknown>
       if (!r?.ok) {
         if (info) info.textContent = '检测失败：' + (String(r?.error || '') || '未知错误')
       } else if (info) {
@@ -4284,7 +4238,7 @@ function bootstrap(): void {
     if (pakSummary) pakSummary.textContent = '扫描中…（首次约 6~7 秒，之后走缓存）'
     try {
       await grantPath(game, 'read-dir')
-      const r = await (await fetch(abs(`api/paks?dir=${encodeURIComponent(game)}`), { cache: 'no-store' })).json()
+      const r = await studioJson<{ paks?: unknown[] }>(`api/paks?dir=${encodeURIComponent(game)}`, { cache: 'no-store' })
       if (pakSummary) {
         pakSummary.textContent = r.ok
           ? `${(r.paks || []).length} 个 pak / ${r.entries} 条 / ${r.secs}s`
@@ -4304,9 +4258,8 @@ function bootstrap(): void {
     }
     try {
       await grantPath(game, 'read-dir')
-      const r = await (await fetch(
-        abs(`api/pak-find?dir=${encodeURIComponent(game)}&path=${encodeURIComponent(q)}`),
-        { cache: 'no-store' })).json()
+      const r = await studioJson(`api/pak-find?dir=${encodeURIComponent(game)}&path=${encodeURIComponent(q)}`,
+        { cache: 'no-store' })
       if (pakResult) {
         pakResult.textContent = r.ok
           ? `${r.path}\n来自 ${r.pak} · offset ${r.offset} · 存储 ${r.storedBytes} 字节 / 解压 ${r.sizeBytes} 字节`
@@ -4373,8 +4326,8 @@ function bootstrap(): void {
         `char=${encodeURIComponent(convertChar)}&id=${encodeURIComponent(convertCid)}&subdir=${encodeURIComponent(convertSubdir)}` +
         `&em=${encodeURIComponent(convertEm)}&variant=${encodeURIComponent(convertVariant)}` +
         `&dir=${encodeURIComponent(convertExtractDir)}`
-      const st = await (await fetch(abs(`api/convert-state?${stateQs}`),
-        { cache: 'no-store' })).json() as Record<string, unknown>
+      const st = await studioJson(`api/convert-state?${stateQs}`,
+        { cache: 'no-store' }) as Record<string, unknown>
       if (st.ok && (st.ready || st.canPrep)) {
         setConvertCh90ButtonState(st.ready ? 'ready' : 'prep')
         if (enemyLog) {
@@ -4433,8 +4386,8 @@ function bootstrap(): void {
     try {
       const qs = `gen=mhws&dir=${encodeURIComponent(out)}` +
         `&em=${encodeURIComponent(em)}&variant=${encodeURIComponent(variant)}`
-      const st = await (await fetch(abs(`api/unpack/enemy-state?${qs}`),
-        { cache: 'no-store' })).json() as Record<string, unknown>
+      const st = await studioJson(`api/unpack/enemy-state?${qs}`,
+        { cache: 'no-store' }) as Record<string, unknown>
       if (token !== mhwsPickToken) return
       if (!st?.unpacked) {
         if (enemyLog) enemyLog.textContent = `${label}：未解包，点「解包选中怪物」开始解包`
@@ -4541,7 +4494,7 @@ function bootstrap(): void {
   document.getElementById('btn-enemy-scan')?.addEventListener('click', async () => {
     if (enemyInfo) enemyInfo.textContent = '解析内置清单…（约 1 秒）'
     try {
-      const r = await (await fetch(abs('api/enemies'), { cache: 'no-store' })).json()
+      const r = await studioJson<{ enemies?: typeof enemyRows }>('api/enemies', { cache: 'no-store' })
       if (!r.ok) {
         if (enemyInfo) enemyInfo.textContent = '失败：' + (r.error || '')
         return
@@ -4597,11 +4550,11 @@ function bootstrap(): void {
     await grantPath(game, 'read-dir')
     await grantPath(out, 'write-dir')
     for (;;) {
-      const r = await (await fetch(abs('api/enemy-extract'), {
+      const r = await studioJson('api/enemy-extract', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ em, variant, game, out, kinds, offset, limit: LIMIT }),
-      })).json() as Record<string, unknown>
+      }) as Record<string, unknown>
       if (!r.ok) {
         return { ok: false, done, total, mesh, missing,
                  error: String(r.error || '提取失败') }
@@ -4915,11 +4868,11 @@ function bootstrap(): void {
         const target = job.motionDir || job.extractDir || ''
         if (target) await grantPath(target, 'read-dir')
       }
-      const r = await (await fetch(abs('api/scan-actions'), {
+      const r = await studioJson('api/scan-actions', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(payload),
-      })).json() as { ok: boolean; error?: string; groups?: DialogGroup[]; errors?: string[] }
+      }) as { ok: boolean; error?: string; groups?: DialogGroup[]; errors?: string[] }
       if (token !== dlgScanToken || dlgJob !== job) return
       if (!r?.ok) {
         if (cvActList) {
@@ -5004,16 +4957,17 @@ function bootstrap(): void {
       if (job.kind === 'mhws') {
         writeLog(`转换中…（首次会先准备材质与贴图，可能几分钟）${clips.length ? `\n动作：${clips.length} 段` : ''}`)
         if (job.extractDir) await grantPath(job.extractDir, 'read-dir')
-        const r = await (await fetch(abs('api/convert-ch90'), {
+        const r = await studioJson('api/convert-ch90', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             id: job.cid, dir: job.extractDir || '', subdir: job.subdir || '0000',
             char: job.char || 'ch90',
             em: job.em || '', variant: job.variant || '', name: base, clips,
+            fullNormal: inputEl('wilds-full-normal').checked,
             texSize: Number(inputEl('cv-tex').value) || 0,
           }),
-        })).json() as Record<string, unknown>
+        }) as Record<string, unknown>
         if (r.ok) {
           const cvOut = document.getElementById('cv-out') as HTMLInputElement | null
           if (cvOut) cvOut.value = String(r.out || '')
@@ -5038,13 +4992,13 @@ function bootstrap(): void {
         await grantPath(job.dir, 'read-dir')
         if (job.mod3) await grantPath(job.mod3, 'read-file')
         await grantPath(outPath, 'write-file')
-        const r = await (await fetch(abs('api/convert'), {
+        const r = await studioJson('api/convert', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             dir: job.dir, out: outPath, animSpecs: specs, ...cvOpts(),
           }),
-        })).json() as Record<string, unknown>
+        }) as Record<string, unknown>
         if (r.ok) {
           const cvOut = document.getElementById('cv-out') as HTMLInputElement | null
           if (cvOut) cvOut.value = String(r.out || outPath)
@@ -5075,17 +5029,20 @@ function bootstrap(): void {
         if (job.physics) await grantPath(job.physics, 'read-file')
         if (useMotlistFallback && job.motlist) await grantPath(job.motlist, 'read-file')
         await grantPath(outPath, 'write-file')
-        const r = await (await fetch(abs('api/rise-convert'), {
+        const r = await studioJson('api/rise-convert', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             mesh: job.mesh, mdf: job.mdf || '', texRoot: job.texRoot || '',
+            ...await riseDependencies(job.texRoot || ''),
+            furShells: inputEl('rise-fur-shells').checked,
+            shellSize: Number(inputEl('rise-shell-size').value),
             physics: job.physics || '', out: outPath, scale: 1.0, clips,
             motlist: useMotlistFallback ? job.motlist : '',
             clip: 0,
             texSize: Number(inputEl('cv-tex').value) || 0,
           }),
-        })).json() as Record<string, unknown>
+        }) as Record<string, unknown>
         if (r.ok) {
           const risePath = String(r.path || r.out || outPath)
           const riseOut = document.getElementById('rise-out') as HTMLInputElement | null
@@ -5099,6 +5056,7 @@ function bootstrap(): void {
             animationCount && useMotlistFallback ? '，未选动作时自动使用首个动作' : ''
           }）`
           if (r.physicsSkipped) riseMsg += '\n当前网格没有匹配的 Rise 物理链组，已跳过物理烘焙（无物理版仍可正常使用）'
+          if (r.materialInfo) riseMsg += '\n' + String(r.materialInfo)
           writeLog(riseMsg)
           setStatus('转换完成，正在预览…')
           void previewGlb(risePath, false, beginModelSelection())
@@ -5183,8 +5141,8 @@ function bootstrap(): void {
       if (cfg.enemyLog) cfg.enemyLog.textContent = `${label}：检查是否已解包…`
       try {
         const qs = queryBase({ gen: cfg.gen, dir: out, em, variant })
-        const st = await (await fetch(abs(`api/unpack/enemy-state?${qs}`),
-          { cache: 'no-store' })).json() as Record<string, unknown>
+        const st = await studioJson(`api/unpack/enemy-state?${qs}`,
+          { cache: 'no-store' }) as Record<string, unknown>
         if (token !== stateToken) return
         if (!st?.unpacked) {
           if (cfg.enemyLog) cfg.enemyLog.textContent = `${label}：未解包，点「解包选中怪物」开始解包`
@@ -5249,8 +5207,8 @@ function bootstrap(): void {
       if (cfg.scanSummary) cfg.scanSummary.textContent = '扫描中…'
       try {
         await grantPath(game, 'read-dir')
-        const r = await (await fetch(abs(`api/unpack/scan?${queryBase({ gen: cfg.gen, dir: game })}`),
-          { cache: 'no-store' })).json() as Record<string, unknown>
+        const r = await studioJson(`api/unpack/scan?${queryBase({ gen: cfg.gen, dir: game })}`,
+          { cache: 'no-store' }) as Record<string, unknown>
         if (!cfg.scanSummary) return
         if (!r.ok) {
           cfg.scanSummary.textContent = '扫描失败：' + String(r.error || '')
@@ -5274,9 +5232,8 @@ function bootstrap(): void {
       }
       try {
         await grantPath(game, 'read-dir')
-        const r = await (await fetch(abs(
-          `api/unpack/find?${queryBase({ gen: cfg.gen, dir: game, path: q })}`),
-        { cache: 'no-store' })).json() as Record<string, unknown>
+        const r = await studioJson(`api/unpack/find?${queryBase({ gen: cfg.gen, dir: game, path: q })}`,
+        { cache: 'no-store' }) as Record<string, unknown>
         if (!cfg.result) return
         if (r.ok) {
           cfg.result.textContent =
@@ -5305,10 +5262,10 @@ function bootstrap(): void {
       try {
         await grantPath(game, 'read-dir')
         await grantPath(out, 'write-dir')
-        const r = await (await fetch(abs('api/unpack/extract'), {
+        const r = await studioJson('api/unpack/extract', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ gen: cfg.gen, dir: game, out, assets: [q] }),
-        })).json() as Record<string, unknown>
+        }) as Record<string, unknown>
         if (!cfg.result) return
         const one = ((r.results as Array<Record<string, unknown>>) || [])[0] || {}
         if (one.ok) {
@@ -5428,8 +5385,8 @@ function bootstrap(): void {
         const qs = cfg.gen === 'mhw'
           ? queryBase({ gen: cfg.gen, dir: game })
           : queryBase({ gen: cfg.gen })
-        const r = await (await fetch(abs(`api/unpack/enemies?${qs}`),
-          { cache: 'no-store' })).json() as Record<string, unknown>
+        const r = await studioJson(`api/unpack/enemies?${qs}`,
+          { cache: 'no-store' }) as Record<string, unknown>
         if (!cfg.enemyInfo) return
         if (!r.ok) {
           cfg.enemyInfo.textContent = '失败：' + String(r.error || '')
@@ -5490,6 +5447,7 @@ function bootstrap(): void {
       if (cfg.enemyExtractBtn) cfg.enemyExtractBtn.disabled = true
       let doneAll = 0
       let totalAll = 0
+      let texturesAdded = 0
       let lastMesh = ''
       let lastOut = ''
       let lastId = ''
@@ -5505,12 +5463,12 @@ function bootstrap(): void {
           let gotMesh = ''
           const emExtras: Record<string, string> = {}
           for (;;) {
-            const r = await (await fetch(abs('api/unpack/enemy-extract'), {
+            const r = await studioJson('api/unpack/enemy-extract', {
               method: 'POST', headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({
                 gen: cfg.gen, em, variant, dir: game, out, kinds: wanted, offset, limit: 50,
               }),
-            })).json() as Record<string, unknown>
+            }) as Record<string, unknown>
             if (!r.ok) {
               missAll += 1
               if (cfg.enemyLog) cfg.enemyLog.textContent = `${label} 失败：${String(r.error || '')}`
@@ -5519,6 +5477,8 @@ function bootstrap(): void {
             doneAll += Number(r.done || 0)
             totalAll = Math.max(totalAll, Number(r.allTotal || 0))
             if (r.out) lastOut = String(r.out)
+            texturesAdded += Number(r.texturesAdded || 0)
+            for (const warning of (r.materialWarnings as string[] || [])) missingAll.push(warning)
             if (r.meshPath) gotMesh = String(r.meshPath)
             for (const key of ['mdfPath', 'motlistPath', 'chainPath']) {
               if (r[key]) emExtras[key] = String(r[key])
@@ -5541,6 +5501,7 @@ function bootstrap(): void {
         }
         if (cfg.enemyLog) {
           let msg = `完成：${doneAll}/${totalAll} 个文件 → ${lastOut || out}`
+          if (texturesAdded) msg += `\n已额外补齐 ${texturesAdded} 张材质贴图`
           if (missAll) msg += `（${missAll} 只失败）`
           if (lastMesh) msg += `\n模型：${lastMesh}`
           if (missingAll.length) {
@@ -5730,11 +5691,11 @@ function bootstrap(): void {
     }
     try {
       await grantPath(game, 'read-dir')
-      const r = await (await fetch(abs('api/audio-extract'), {
+      const r = await studioJson('api/audio-extract', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ em, game }),
-      })).json() as Record<string, unknown>
+      }) as Record<string, unknown>
       const retained = Number(r.retainedWem || 0)
       const retry = retained > 0 ? `保留 ${retained} 段 WEM，可再次解包音频重试` : ''
       if (enemyAudioInfo && retained > 0) enemyAudioInfo.title = String(r.out || '')
@@ -5749,9 +5710,8 @@ function bootstrap(): void {
         : []
       let files = r.files as Array<Record<string, unknown>> | undefined
       if (!Array.isArray(files)) {
-        const lst = await (await fetch(
-          abs(`api/audio-list?dir=${encodeURIComponent(String(r.out || ''))}`),
-          { cache: 'no-store' })).json() as Record<string, unknown>
+        const lst = await studioJson(`api/audio-list?dir=${encodeURIComponent(String(r.out || ''))}`,
+          { cache: 'no-store' }) as Record<string, unknown>
         files = (lst.files as Array<Record<string, unknown>>) || []
       }
       renderAudio(files)
@@ -5779,6 +5739,14 @@ function bootstrap(): void {
   const animInfo = document.getElementById('anim-info')
 
   let animMotlists: Array<{ path: string; rel: string }> = []
+  const concatOrder = new Set<number>()
+  let animRequest = 0
+
+  function resetAnimClips(): number {
+    concatOrder.clear()
+    animClips?.replaceChildren()
+    return ++animRequest
+  }
 
   function motionOpts(): Record<string, boolean> {
     const get = (id: string): boolean =>
@@ -5791,25 +5759,30 @@ function bootstrap(): void {
   }
 
   async function loadAnimClips(): Promise<void> {
+    const request = resetAnimClips()
     const p = animMotlist?.value || ''
     if (!p || !animClips) return
     try {
-      const r = await (await fetch(abs(`api/motlist-clips?path=${encodeURIComponent(p)}`),
-        { cache: 'no-store' })).json()
-      animClips.innerHTML = ''
+      const r = await studioJson<{ clips?: { index: number; name: string; loop: boolean; seconds: number }[] }>(`api/motlist-clips?path=${encodeURIComponent(p)}`,
+        { cache: 'no-store' })
+      if (request !== animRequest) return
       for (const c of (r.clips || [])) {
         const lab = document.createElement('label')
         lab.style.cssText = 'font-size:12px;white-space:nowrap;cursor:pointer'
         const cb = document.createElement('input')
         cb.type = 'checkbox'
         cb.dataset.idx = String(c.index)
+        cb.addEventListener('change', () => {
+          if (cb.checked) concatOrder.add(c.index)
+          else concatOrder.delete(c.index)
+        })
         lab.appendChild(cb)
         lab.appendChild(document.createTextNode(
           ` ${c.name} ` + (c.loop ? '[循环] ' : '') + `${c.seconds}s`))
         animClips.appendChild(lab)
       }
     } catch (e) {
-      if (animLog) animLog.textContent = '读 clip 失败：' + String(e)
+      if (request === animRequest && animLog) animLog.textContent = '读 clip 失败：' + String(e)
     }
   }
 
@@ -5819,15 +5792,17 @@ function bootstrap(): void {
       if (animInfo) animInfo.textContent = '先填 motlist 目录'
       return
     }
+    const request = resetAnimClips()
+    animMotlist?.replaceChildren()
     if (animInfo) animInfo.textContent = '扫描中…'
     try {
       await grantPath(dir, 'read-dir')
-      const r = await (await fetch(abs(`api/motlists?dir=${encodeURIComponent(dir)}`),
-        { cache: 'no-store' })).json()
+      const r = await studioJson<{ motlists?: typeof animMotlists }>(`api/motlists?dir=${encodeURIComponent(dir)}`,
+        { cache: 'no-store' })
+      if (request !== animRequest) return
       animMotlists = r.motlists || []
       if (animInfo) animInfo.textContent = `${animMotlists.length} 个 motlist`
       if (animMotlist) {
-        animMotlist.innerHTML = ''
         for (const m of animMotlists) {
           const o = document.createElement('option')
           o.value = m.path
@@ -5837,7 +5812,7 @@ function bootstrap(): void {
       }
       if (animMotlists.length) await loadAnimClips()
     } catch (e) {
-      if (animInfo) animInfo.textContent = '失败：' + String(e)
+      if (request === animRequest && animInfo) animInfo.textContent = '失败：' + String(e)
     }
   })
 
@@ -5853,12 +5828,8 @@ function bootstrap(): void {
       if (animLog) animLog.textContent = '需要基底 glb、输出路径和 motlist'
       return
     }
-    // 勾选项按界面列表顺序提交。
-    const picked: number[] = []
-    animClips?.querySelectorAll('input[type=checkbox]').forEach((el) => {
-      const cb = el as HTMLInputElement
-      if (cb.checked) picked.push(Number(cb.dataset.idx))
-    })
+    // 取消后重选的片段排到末尾，普通多动画导出仍按列表顺序。
+    const picked = Array.from(concatOrder)
     if (picked.length < 2) {
       if (animLog) animLog.textContent = '串联至少要勾 2 个 clip'
       return
@@ -5867,14 +5838,14 @@ function bootstrap(): void {
     try {
       await grantPath(base, 'read-file')
       await grantPath(out, 'write-file')
-      const r = await (await fetch(abs('api/concat-anim'), {
+      const r = await studioJson<{ durationSeconds: number; bytes: number }>('api/concat-anim', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           base, out, fade, fps, ...motionOpts(),
           clips: picked.map((i) => ({ mot, index: i })),
         }),
-      })).json()
+      })
       if (animLog) {
         animLog.textContent = r.ok
           ? `已串联：${r.out}（${r.segmentCount} 段，${r.durationSeconds.toFixed(2)} 秒，${(r.bytes / 1048576).toFixed(1)} MB）`
@@ -5907,14 +5878,14 @@ function bootstrap(): void {
     try {
       await grantPath(base, 'read-file')
       await grantPath(out, 'write-file')
-      const r = await (await fetch(abs('api/export-anim'), {
+      const r = await studioJson<{ bytes: number }>('api/export-anim', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           base, out, clips: picked.map((i) => ({ mot, index: i })),
           ...motionOpts(),
         }),
-      })).json()
+      })
       if (animLog) {
         animLog.textContent = r.ok
           ? `已导出：${r.out}（${(r.bytes / 1048576).toFixed(1)} MB）`
@@ -5938,11 +5909,11 @@ function bootstrap(): void {
     try {
       await grantPath(game, 'read-dir')
       await grantPath(out, 'write-dir')
-      const r = await (await fetch(abs('api/pak-extract'), {
+      const r = await studioJson<{ results?: Record<string, unknown>[] }>('api/pak-extract', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ game, out, assets: [q] }),
-      })).json()
+      })
       if (pakResult) {
         const one = (r.results || [])[0] || {}
         pakResult.textContent = one.ok
@@ -6121,8 +6092,13 @@ function bootstrap(): void {
     if (currentKey) playClip(currentKey)
   })
   inputEl('lv-double').addEventListener('change', () => applyLive())
+  inputEl('lv-fur-shells').addEventListener('change', () => applyLive())
+  inputEl('lv-fur-edge').addEventListener('input', () => {
+    furEdge.value = Number(inputEl('lv-fur-edge').value)
+    setSlider('lv-fur-edge', furEdge.value)
+  })
   $('lv-blink').addEventListener('click', () => blinkPreview())
-  // 破坏部位：viscon >=200 的损伤/破坏 mesh 显示/隐藏（100~199 是正常细节补片，不动）
+  // 切换配对部件和独立损伤层，保留其余细节。
   $('lv-break').addEventListener('click', () => {
     toggleBreak()
     setStatus(`破坏部位：${BREAK_LABELS[breakLevel]}`)
@@ -6131,6 +6107,8 @@ function bootstrap(): void {
     // matSnaps 里存的是**加载时**的快照，直接用它们重设滑块 + 应用回去。
     // 别在这里重新 collectMatSnaps()：那时材质已被改过，快照就变成了改后的值。
     initLive()
+    applyPartVisibility()
+    renderPartPanel()
     setStatus('已恢复为模型自带参数（= 转换时读到的游戏配置）')
   })
   ;($('cv-lmt') as HTMLSelectElement).addEventListener('change', (e) => {
@@ -6154,7 +6132,7 @@ function bootstrap(): void {
         const out = inputEl('cv-out').value.trim()
         await grantPath(dir, 'read-dir')
         await grantPath(out, 'write-file')
-        const res = await fetch(abs('api/convert'), {
+        const res = await studioRequest('api/convert', {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({
@@ -6195,7 +6173,7 @@ function bootstrap(): void {
       cv.setDetect(true, '导出动作库中…')
       try {
         await grantPath(dir, 'read-dir')
-        const res = await fetch(abs('api/export-motions'), {
+        const res = await studioRequest('api/export-motions', {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ dir }),
@@ -6240,10 +6218,10 @@ function bootstrap(): void {
         try {
           await grantPath(dir, 'read-dir')
           const res = requiresSession
-            ? await fetch(abs('api/open'), {
+            ? await studioRequest('api/open', {
               method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path: dir }),
             })
-            : await fetch(abs(`api/open?path=${encodeURIComponent(dir)}`))
+            : await studioRequest(`api/open?path=${encodeURIComponent(dir)}`)
           if (res.ok) return
           await checkSaveResponse(res)
         } catch (e) {
@@ -6383,6 +6361,9 @@ function bootstrap(): void {
         ikChains: legIK ? legIK.ends : null,
         ikContactChains: legIK ? legIK.contactChains : 0,
         ground: !!scene.getObjectByName('ground'),
+        groundVisible: !!groundPlane?.visible,
+        terrainVisible: !!terrainMesh?.visible,
+        gridVisible: !!gridHelper?.visible,
       }
     }
     // 腿部 IK 状态：enabled=false 表示初始化就没成功（animate 里不会解算）
@@ -6696,7 +6677,7 @@ function bootstrap(): void {
   async function refreshSettingsInfo(): Promise<void> {
     if (settingsBuild) settingsBuild.textContent = '读取中…'
     try {
-      const status = await (await fetch(abs('api/ping'), { cache: 'no-store' })).json() as {
+      const status = await studioJson('api/ping', { cache: 'no-store' }) as {
         build?: string; version?: string; runtime?: string
       }
       currentBuild = String(status.build || '未知')
@@ -6759,41 +6740,6 @@ function bootstrap(): void {
     }
     return 0
   }
-  type ReleaseCheck =
-    | { ok: true; tag: string; url: string; publishedAt: string }
-    | { ok: false; reason: string; notFound: boolean }
-  async function fetchLatestRelease(): Promise<ReleaseCheck> {
-    const ctrl = new AbortController()
-    const abortTimer = window.setTimeout(() => ctrl.abort(), 8000)
-    try {
-      const res = await fetch(GITHUB_RELEASES_API, {
-        cache: 'no-store', headers: { Accept: 'application/vnd.github+json' }, signal: ctrl.signal,
-      })
-      if (res.status === 404) {
-        return { ok: false, notFound: true, reason: '仓库尚未发布 Release，或仓库暂未公开。' }
-      }
-      if (!res.ok) {
-        const extra = res.status === 403 ? '（可能触发 API 频率限制）' : ''
-        return { ok: false, notFound: false, reason: `GitHub HTTP ${res.status}${extra}` }
-      }
-      const release = await res.json() as {
-        tag_name?: string; name?: string; html_url?: string; published_at?: string
-      }
-      const tag = String(release.tag_name || release.name || '').trim() || '（未标注标签）'
-      const href = String(release.html_url || '')
-      return {
-        ok: true, tag,
-        url: href.startsWith(GITHUB_REPO + '/releases/') ? href : GITHUB_REPO + '/releases',
-        publishedAt: String(release.published_at || ''),
-      }
-    } catch (e) {
-      const aborted = e instanceof DOMException && e.name === 'AbortError'
-      const detail = aborted ? '连接超时' : (e instanceof Error ? e.message : '')
-      return { ok: false, notFound: false, reason: detail ? `未连接到仓库（${detail}）` : '未连接到仓库' }
-    } finally {
-      window.clearTimeout(abortTimer)
-    }
-  }
   async function checkForUpdates(mode: 'manual' | 'startup'): Promise<void> {
     const token = ++updateCheckToken
     const say = (text: string): void => {
@@ -6805,7 +6751,7 @@ function bootstrap(): void {
     }
     if (!currentBuild && !currentVersion) await refreshSettingsInfo()
     if (token !== updateCheckToken) return
-    const result = await fetchLatestRelease()
+    const result = await fetchLatestRelease(GITHUB_RELEASES_API, GITHUB_REPO)
     if (token !== updateCheckToken) return
     if (!result.ok) {
       if (mode === 'manual') {

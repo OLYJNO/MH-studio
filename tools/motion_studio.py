@@ -22,6 +22,7 @@
 
 import argparse
 import contextlib
+import errno
 import fnmatch
 import glob
 import hashlib
@@ -34,6 +35,7 @@ import os
 import re
 import secrets
 import shutil
+import socket
 import socketserver
 import struct
 import subprocess
@@ -135,7 +137,8 @@ try:
 except Exception:      # noqa: BLE001
     pak_service = None
 from wilds_layout import (ch90_inputs, ch90_source_dirs, find_mdf2,
-                          missing_ch90_inputs, normalize_char_class, resolve_stm_root)
+                          has_cached_png, legacy_textures, missing_ch90_inputs,
+                          normalize_char_class, resolve_stm_root)
 
 try:
     import wwise_bank
@@ -1045,7 +1048,7 @@ def ch90_convert_state(cid, extract_dir="", check_path=None, name="", subdir="00
             check_path(str(root), "read-dir")
             for key in ("art", "stream", "chain"):
                 check_path(str(inputs[key]), "read-file")
-        missing = missing_ch90_inputs(inputs)
+        missing = missing_ch90_inputs(inputs, root)
     except (OSError, ValueError) as exc:
         return {"ok": False, "error": str(exc)}
     has_mdf2, has_tex = _raw_ch90_sources(cid, root, subdir, char_cls)
@@ -1054,7 +1057,10 @@ def ch90_convert_state(cid, extract_dir="", check_path=None, name="", subdir="00
         prep_ok = True
         if "材质 JSON" in missing and not has_mdf2:
             prep_ok = False
-        if "贴图目录" in missing and not (has_tex and _textures_tool_ready()):
+        if "贴图不完整" in missing and not _textures_tool_ready():
+            prep_ok = False
+        if "贴图目录" in missing and not (has_cached_png(legacy_textures(DATA, inputs))
+                                      or (has_tex and _textures_tool_ready())):
             prep_ok = False
         can_prep = prep_ok
     stem = _ch90_stem(cid, subdir, char_cls)
@@ -1072,7 +1078,7 @@ def _textures_tool_ready():
         return False
 
 
-def run_convert_ch90(cid, data_root, output_dir, subdir="0000", char_cls="ch90"):
+def run_convert_ch90(cid, data_root, output_dir, subdir="0000", char_cls="ch90", *, tex_size=0, full_normal=False):
     """跑 convert_batch.py <cid> [--subdir 5000]，返回 (code, log)。
 
     frozen 下走内嵌 worker（wildsBatch），否则 spawn 独立 Python。
@@ -1080,6 +1086,10 @@ def run_convert_ch90(cid, data_root, output_dir, subdir="0000", char_cls="ch90")
     args = [str(cid), "--data-root", str(data_root), "--workspace-root", DATA,
             "--output-dir", os.fspath(output_dir), "--subdir", str(subdir or "0000"),
             "--char", normalize_char_class(char_cls)]
+    if tex_size:
+        args += ["--tex-size", str(tex_size)]
+    if full_normal:
+        args.append("--full-normal")
     try:
         if FROZEN:
             proc = studio_legacy_worker.run_frozen_worker(
@@ -1573,6 +1583,7 @@ def build_mhr_enemy_index(list_path):
     by_em = {}
     raw_key = {}
     shared = {}
+    textures = {}
     seen = set()
     total = 0
     t0 = time.time()
@@ -1591,6 +1602,8 @@ def build_mhr_enemy_index(list_path):
                 continue
             seen.add(low)
             rest = norm[len("natives/STM/"):]
+            if ".tex." in low and low.rsplit(".", 1)[1].isdigit():
+                textures[rest.rsplit(".", 1)[0].lower()] = "natives/STM/" + rest
             parts = rest.split("/")
             root = parts[0].lower() if parts else ""
             if len(parts) >= 3 and root == "enemy" and parts[1].lower().startswith("em"):
@@ -1619,10 +1632,79 @@ def build_mhr_enemy_index(list_path):
     for key, files in raw_key.items():
         em = key.split(":", 1)[0]
         by_key[key] = files + shared.get(em, [])
-    info = {"list": list_path, "sig": sig, "by_em": by_em, "by_key": by_key,
+    info = {"list": list_path, "sig": sig, "by_em": by_em, "by_key": by_key, "textures": textures,
             "total": total, "unique": len(seen), "secs": round(time.time() - t0, 1)}
     _MHR_INDEX[list_path] = info
     return info, None
+
+
+def _rise_dependencies(mdfs, stm, game, listing, fur=True):
+    """Resolve only MDF references against the Rise list. Never replace existing assets."""
+    from mdf import Mdf
+    root = Path(stm).resolve()
+    refs, coats, warnings, added = {}, {}, [], []
+    for path in mdfs:
+        try:
+            materials = Mdf(str(path)).materials
+        except (OSError, ValueError, struct.error, IndexError):
+            warnings.append("无法检查材质依赖：" + Path(path).name)
+            continue
+        for mat in materials:
+            slots = {}
+            for slot, raw in mat.textures:
+                rel = raw.replace(chr(92), "/").lstrip("@")
+                if not rel.lower().endswith(".tex") or any(
+                        part in ("", ".", "..") or ":" in part for part in rel.split("/")):
+                    continue
+                if Path(rel).name.lower().startswith("null"):
+                    continue
+                if not fur and slot in ("FurTex", "FurVelocityMap"):
+                    continue
+                slots[slot] = rel.lower()
+                refs[rel.lower()] = rel
+            name = mat.name.lower()
+            if fur and ("fur" in name or name in ("em071_body", "em071_wing", "em071_damage")) and (
+                    "FurTex" in slots and "FurVelocityMap" in slots and "Fur_Tile" in mat.props):
+                coats[mat.name] = (slots["FurTex"], slots["FurVelocityMap"])
+    missing = set()
+    index = None
+    for key, rel in refs.items():
+        try:
+            target = root / rel
+            if not target.resolve().is_relative_to(root):
+                missing.add(key)
+                continue
+            if any(f.is_file() and f.suffix[1:].isdigit() for f in target.parent.glob(target.name + ".*")):
+                continue
+            if game and pak_service and index is None:
+                info, _ = build_mhr_enemy_index(listing)
+                index = (info or {}).get("textures", {})
+            asset = (index or {}).get(key)
+            if asset and pak_service.extract_asset(game, asset, str(root)).get("ok"):
+                added.append(asset)
+            else:
+                missing.add(key)
+        except (OSError, ValueError, RuntimeError):
+            missing.add(key)
+    return added, warnings, coats, missing
+
+
+def _rise_coat_status(doc, coats, missing, enabled):
+    if not enabled:
+        return "已关闭附加毛层"
+    if not coats:
+        return ""
+    materials = doc.get("materials", [])
+    used = {materials[p["material"]].get("name") for mesh in doc["meshes"]
+            for p in mesh["primitives"] if "material" in p}
+    expected = set(coats) & used
+    failed = [n for n in sorted(expected) if not ({n+"_locks", n+"_shell_1"} & used)]
+    if failed:
+        files = sorted({Path(k).name for n in failed for k in coats[n] if k in missing})
+        reason = ("缺少 " + "、".join(files) + "，请检查游戏目录并补齐后重转。"
+                  if files else "请检查贴图解码及材质输入。")
+        return "部分附加毛层未生成（" + "、".join(failed) + "）。" + reason
+    return "已生成附加毛层" if expected else ""
 
 
 def list_mhr_enemies(list_path):
@@ -2316,7 +2398,8 @@ class Handler(WorkshopRequest, http.server.BaseHTTPRequestHandler):
     def handle(self):
         try:
             super().handle()
-        except (ConnectionResetError, BrokenPipeError):
+        # WebView2 取消在途请求时，Windows 也可能报告 WSAECONNABORTED。
+        except (ConnectionAbortedError, ConnectionResetError, BrokenPipeError):
             self.close_connection = True
 
     def _send(self, code, body, ctype="application/json; charset=utf-8", *, etag=None, cookie=None):
@@ -2637,6 +2720,22 @@ class Handler(WorkshopRequest, http.server.BaseHTTPRequestHandler):
         return self._send_file(static_path(DIST, path))
 
     def _post(self, path):
+        if path not in {"/api/convert", "/api/convert-ch90", "/api/rise-convert",
+                        "/api/export-motions", "/api/export-anim", "/api/concat-anim"}:
+            return self._run_post(path)
+        # The request paths have already been authorized and normalized by _dispatch.
+        key = (path, json.dumps(self._body, sort_keys=True, separators=(",", ":")))
+        with self.server.conversion_lock:
+            if key in self.server.active_conversions:
+                raise RequestError(409, "相同的转换任务正在执行，请等待完成后再试")
+            self.server.active_conversions.add(key)
+        try:
+            return self._run_post(path)
+        finally:
+            with self.server.conversion_lock:
+                self.server.active_conversions.discard(key)
+
+    def _run_post(self, path):
         if path == "/api/grant":
             target = self.server.access.add(self._body.get("path"), self._body.get("kind"), DATA)
             return self._send(200, {"ok": True, "path": str(target)})
@@ -2781,6 +2880,9 @@ class Handler(WorkshopRequest, http.server.BaseHTTPRequestHandler):
     def _do_rise_convert(self):
         """Rise 模型与动作转换，按请求烘焙物理到独立候选。"""
         data = self._read_json_body() or {}
+        shell_size = data.get("shellSize", 1024)
+        if type(shell_size) is not int or shell_size not in (512, 1024, 2048):
+            raise RequestError(400, "底绒贴图上限应为 512、1024 或 2048")
         raw_clips = data.get("clips") or []
         if not isinstance(raw_clips, list):
             raise RequestError(400, "clips 需要列表")
@@ -2815,6 +2917,19 @@ class Handler(WorkshopRequest, http.server.BaseHTTPRequestHandler):
         log = ""
         physics = None
         physics_skipped = False
+        fur = data.get("furShells") is True
+        added, warnings, coats, missing = [], [], {}, set()
+        if mdf and tex:
+            stm = Path(tex) / "natives" / "STM"
+            game = data.get("riseGame")
+            # Both optional paths have already been checked by POST_SCOPES.
+            if not (game and data.get("riseExtract") and Path(data["riseExtract"]) == stm.resolve()
+                    and stm.resolve().is_relative_to(Path(tex)) and Path(mdf).is_relative_to(stm.resolve())):
+                game = None
+            added, warnings, coats, missing = _rise_dependencies(
+                [mdf], stm, game, _cfg_gen_list("mhr"), fur)
+        elif fur:
+            warnings.append("缺少 MDF 或贴图目录，无法生成附加毛层")
         geometry_preview = None
         stage = "geometry"
         exit_code = None
@@ -2840,10 +2955,17 @@ class Handler(WorkshopRequest, http.server.BaseHTTPRequestHandler):
                     args += ["--mdf", mdf]
                 if tex:
                     args += ["--tex-root", tex]
+                if data.get("furShells") is True:
+                    args += ["--fur-shells", "--shell-size", str(shell_size)]
                 run_stage("riseGeometry", args)
                 if not model.is_file():
                     raise ValueError("模型转换未生成 GLB")
-                read_complete_glb(model, mesh=True)
+                geometry = read_complete_glb(model, mesh=True)
+                coat_status = _rise_coat_status(geometry, coats, missing, fur)
+                if added:
+                    warnings.append(f"已补齐 {len(added)} 张材质贴图")
+                if coat_status:
+                    warnings.append(coat_status)
                 if clips:
                     # 弹窗里选的多个动作（同一只怪的多个 motlist/clip）：走 convert-mix
                     stage = "motion"
@@ -2929,6 +3051,7 @@ class Handler(WorkshopRequest, http.server.BaseHTTPRequestHandler):
         motion_source = "clips" if clips else ("motlist" if motlist else "none")
         return self._send(200, {"ok": True, "path": out, "physics": physics,
                                 "physicsSkipped": physics_skipped,
+                                "materialInfo": "；".join(warnings),
                                 "animations": animation_count, "motionSource": motion_source,
                                 "log": log[-3000:]})
 
@@ -3247,6 +3370,9 @@ class Handler(WorkshopRequest, http.server.BaseHTTPRequestHandler):
 
     def _do_convert_ch90(self):
         data = self._read_json_body() or {}
+        tex_size = data.get("texSize", 0)
+        if type(tex_size) is not int or not 0 <= tex_size <= 4096:
+            raise RequestError(400, "贴图长边上限应为 0 至 4096 的整数")
         cid = str(data.get("id") or "").strip()
         name = str(data.get("name") or "").strip()
         subdir = str(data.get("subdir") or "0000").strip()
@@ -3289,7 +3415,8 @@ class Handler(WorkshopRequest, http.server.BaseHTTPRequestHandler):
         published_physical = False
         try:
             with staging_dir(out.parent) as work:
-                code, log = run_convert_ch90(cid, state["dataRoot"], work, subdir, char_cls)
+                code, log = run_convert_ch90(cid, state["dataRoot"], work, subdir, char_cls,
+                                            tex_size=tex_size, full_normal=data.get("fullNormal") is True)
                 if code == 0:
                     # convert_batch 产物以 <char>_<cid>[_<subdir>] 命名，提交时再改成用户自定义文件名
                     stem = _ch90_stem(cid, subdir, char_cls)
@@ -3562,6 +3689,20 @@ class Handler(WorkshopRequest, http.server.BaseHTTPRequestHandler):
                        "meshPath": mesh, "missing": missing[:20],
                        "missingCount": len(missing)}
             if gen == "mhr":
+                if not payload["remaining"] and offset:
+                    # A later page may contain only the tail or the secondary mod_rd mesh.
+                    files = [Path(out_path) / a.split("/", 2)[2] for a in all_assets
+                             if mhr_kind_of(a) in ("mesh", "mdf2", "chain", "motlist")]
+                    ok_outs = [str(f) for f in files if f.resolve().is_relative_to(Path(out_path)) and f.is_file()]
+                    payload["meshPath"] = _pick_mhr_model(ok_outs)
+                if not payload["remaining"] and (not wanted or "tex" in wanted):
+                    root = Path(out_path)
+                    paths = [root / a.split("/", 2)[2] for a in all_assets if mhr_kind_of(a) == "mdf2"]
+                    added, warnings, _, unresolved = _rise_dependencies(
+                        [f for f in paths if f.resolve().is_relative_to(root) and f.is_file()],
+                        root, game, lp)
+                    payload["texturesAdded"] = len(added)
+                    payload["materialWarnings"] = warnings + sorted(unresolved)
                 payload["mdfPath"] = next((p for p in ok_outs if mhr_kind_of(p) == "mdf2"), "")
                 payload["motlistPath"] = next((p for p in ok_outs if mhr_kind_of(p) == "motlist"), "")
                 payload["chainPath"] = next((p for p in ok_outs if mhr_kind_of(p) == "chain"), "")
@@ -3587,14 +3728,22 @@ class Handler(WorkshopRequest, http.server.BaseHTTPRequestHandler):
 
 class Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
     daemon_threads = True
-    allow_reuse_address = True
+    allow_reuse_address = sys.platform != "win32"
+    allow_reuse_port = False
     request_queue_size = 32
+
+    def server_bind(self):
+        if sys.platform == "win32":
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
 
     def __init__(self, address, handler, *, proxy_origin=""):
         super().__init__(address, handler)
         self.access = StudioAccess(self.server_port, proxy_origin)
         self.workers = threading.BoundedSemaphore(16)
         self.jobs = threading.BoundedSemaphore(2)
+        self.conversion_lock = threading.Lock()
+        self.active_conversions = set()
         self.audio_output_root = Path(AUDIO_ROOT).resolve()
         self._audio_key = secrets.token_bytes(32)
 
@@ -3628,22 +3777,37 @@ class Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
             self.workers.release()
 
 
-def pick_free_port(start=8765):
-    for p in range(start, start + 200):
+def _bind_server(port=0, *, proxy_origin="", start=8765):
+    """Keep the listener reserved until this instance closes."""
+    if not 0 <= port <= 65535 or not 1 <= start <= 65535:
+        raise ValueError("工坊端口应为 1 至 65535，或使用 0 自动选择")
+    candidates = (port,) if port else range(start, min(start + 200, 65536))
+    for p in candidates:
         try:
-            s = Server(("127.0.0.1", p), Handler)
-            s.server_close()
-            return p
-        except OSError:
-            continue
-    raise RuntimeError("no free port")
+            return Server(("127.0.0.1", p), Handler, proxy_origin=proxy_origin)
+        except OSError as exc:
+            # Windows can report WSAEACCES when another listener is exclusive.
+            if exc.errno != errno.EADDRINUSE and getattr(exc, "winerror", None) not in (10013, 10048):
+                raise
+            if port:
+                raise OSError(f"指定端口 {p} 已被占用或不可用，请更换端口或使用 --port 0 自动选择") from exc
+    raise OSError(f"工坊端口 {start} 至 {candidates[-1]} 均不可用，请用 --port 指定其他端口")
 
 
-def start_server():
-    port = pick_free_port()
-    httpd = Server(("127.0.0.1", port), Handler)
-    threading.Thread(target=httpd.serve_forever, daemon=True).start()
-    return port, httpd
+def pick_free_port(start=8765):
+    """Compatibility probe for external development tools. Does not reserve a port."""
+    with _bind_server(start=start) as probe:
+        return probe.server_port
+
+
+def start_server(port=0, *, proxy_origin=""):
+    httpd = _bind_server(port, proxy_origin=proxy_origin)
+    try:
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    except BaseException:
+        httpd.server_close()
+        raise
+    return httpd.server_port, httpd
 
 
 # ---------------------------------------------------------------- 原生窗口
@@ -3724,9 +3888,23 @@ def main():
         print(f"! 找不到转换脚本 {CONVERT}")
         return 1
 
-    port = args.port or pick_free_port()
-    httpd = Server(("127.0.0.1", port), Handler, proxy_origin=proxy_origin)
-    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        port, httpd = start_server(args.port, proxy_origin=proxy_origin)
+    except (OSError, ValueError) as exc:
+        message = f"无法启动工坊本地服务：{exc}"
+        print(message, file=sys.stderr)
+        if sys.platform == "win32" and not args.no_window:
+            import ctypes
+            ctypes.windll.user32.MessageBoxW(None, message, "MH Studio", 0x10)
+        return 1
+    try:
+        return _run_studio(httpd, port, args.no_window, proxy_origin)
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
+def _run_studio(httpd, port, no_window, proxy_origin):
     url = f"http://127.0.0.1:{port}/"
     launch_url = f"{url}#studio-session={httpd.access.token}"
 
@@ -3737,7 +3915,7 @@ def main():
     print("  输出目录：", OUT_ROOT)
     print("  命名文件：", NAMES_FILE)
 
-    if args.no_window:
+    if no_window:
         print("  浏览器启动地址：", launch_url, flush=True)
         if proxy_origin:
             print("  Vite 工坊地址：", f"{proxy_origin}/motion.html#studio-session={httpd.access.token}", flush=True)
@@ -3747,29 +3925,120 @@ def main():
             pass
         return 0
 
-    try:
-        import webview
-        api = Api(port)
-        webview.create_window(
-            "MH-studio", launch_url,
-            js_api=api, width=1240, height=800, min_size=(900, 620),
-        )
-        webview.start()
-    except Exception as exc:
-        # 原生窗口启动失败（缺 pythonnet / WebView2 等）→ 降级为浏览器
-        print(f"  原生窗口启动失败（{exc}），改用系统浏览器打开（功能一致）")
-        _open_browser(launch_url)
+    return _launch_window(port, launch_url)
+
+
+def _webview2_available():
+    """Mirror pywebview 6.2 WinForms detection before its MSHTML setup runs.
+
+    Forcing gui='edgechromium' alone still permits an MSHTML fallback.
+    Only read the installation markers. Never change IE emulation settings.
+    """
+    import winreg
+
+    def read(hive, key, name):
         try:
-            threading.Event().wait()
-        except KeyboardInterrupt:
-            pass
+            with winreg.OpenKey(hive, key) as handle:
+                return winreg.QueryValueEx(handle, name)[0]
+        except OSError:
+            return None
+
+    machine = winreg.HKEY_LOCAL_MACHINE
+    release = read(machine, r"SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full", "Release")
+    if not isinstance(release, int) or release < 394802:
+        return False
+    channels = (
+        "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}",  # WebView2 Runtime
+        "{2CD8A007-E189-409D-A2C8-9AF4EF3C72AA}",  # Beta
+        "{0D50BFEC-CD6A-4F9A-964C-C7416E3ACB10}",  # Dev
+        "{65C35B14-6C1D-4122-AC46-7148CC9D6497}",  # Canary
+    )
+    for hive in (winreg.HKEY_CURRENT_USER, machine):
+        prefix = "SOFTWARE"
+        if hive == machine and sys.maxsize > 2**32:
+            prefix += r"\WOW6432Node"
+        for channel in channels:
+            version = read(hive, rf"{prefix}\Microsoft\EdgeUpdate\Clients\{channel}", "pv")
+            if isinstance(version, str) and re.fullmatch(r"[0-9]{2,5}(\.[0-9]+){3}", version):
+                if int(version.split(".", 1)[0]) >= 86:
+                    return True
+    return False
+
+
+def _native_window(port, url):
+    import webview
+
+    if sys.platform == "win32":
+        gui = os.environ.get("PYWEBVIEW_GUI", "").lower()
+        if gui == "mshtml":
+            return False
+        if (gui not in ("cef", "qt") and not webview.settings.get("WEBVIEW2_RUNTIME_PATH")
+                and not _webview2_available()):
+            return False
+
+    window = webview.create_window(
+        "MH-studio", url, js_api=Api(port), width=1240, height=800, min_size=(900, 620),
+    )
+    if window is None:
+        return False
+    rejected = False
+
+    def check_renderer(renderer):
+        nonlocal rejected
+        rejected = renderer == "mshtml"
+        return not rejected
+
+    def on_initialized(sender, args):
+        # WinForms logs asynchronous failures without raising from webview.start().
+        nonlocal rejected
+        if args.IsSuccess or rejected or window.events.closing.is_set() or window.events.closed.is_set():
+            return
+        rejected = True
+        # destroy() waits for shown and marshals Close to the GUI thread.
+        # Do not block the WebView2 event handler waiting for that same thread.
+        threading.Thread(target=window.destroy, daemon=True).start()
+
+    def watch_startup():
+        control = getattr(window.native, "webview", None)
+        if hasattr(control, "CoreWebView2InitializationCompleted"):
+            control.CoreWebView2InitializationCompleted += on_initialized
+
+    if sys.platform == "win32" and hasattr(window.events, "before_show"):
+        window.events.before_show += watch_startup
+    if hasattr(window.events, "initialized"):
+        window.events.initialized += check_renderer
+    webview.start()
+    # Normal return after closing the window must not open another browser.
+    return not rejected
+
+
+def _launch_window(port, url):
+    try:
+        if _native_window(port, url):
+            return 0
+        reason = "原生窗口没有可用的兼容浏览器引擎"
+    except Exception as exc:
+        # Exceptions from a browser may contain the private launch URL.
+        reason = f"原生窗口启动失败（{type(exc).__name__}）"
+    print(f"  {reason}，尝试使用系统默认浏览器。")
+    try:
+        import webbrowser
+        opened = webbrowser.open(url)
+    except Exception:
+        opened = False
+    if not opened:
+        message = ("无法打开 MH Studio 窗口或系统默认浏览器。请检查默认浏览器设置，"
+                   "或安装 Microsoft Edge WebView2 运行时后重新启动工坊。")
+        print(message, file=sys.stderr)
+        if sys.platform == "win32":
+            import ctypes
+            ctypes.windll.user32.MessageBoxW(None, message, "MH Studio", 0x10)
+        return 1
+    try:
+        threading.Event().wait()
+    except KeyboardInterrupt:
+        pass
     return 0
-
-
-def _open_browser(url):
-    import webbrowser
-    print("  未装 pywebview，已改用系统浏览器打开（功能一致）")
-    threading.Timer(0.8, lambda: webbrowser.open(url)).start()
 
 
 if __name__ == "__main__":

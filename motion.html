@@ -384,7 +384,7 @@
       }
       #btn-grid-toggle:hover { background: rgba(48, 52, 70, 0.9); }
       #btn-grid-toggle.off { color: var(--fg-dim); }
-      /* 摄像机漫游视角开关：与右上角取景按钮同组，放在「网格」下方 */
+      /* 摄像机漫游视角开关 */
       #btn-roam {
         position: absolute; right: 12px; top: 172px;
         background: rgba(30, 32, 44, 0.85);
@@ -569,6 +569,9 @@
       #live .lv-part input { margin: 0; }
       #live .lv-part .pn { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       #live .lv-part .pv { color: #8fa0bb; font-size: 10px; }
+      #lv-emission { margin: 7px 0; padding: 7px 0; border-block: 1px solid #394457; }
+      #lv-emission select { flex: 1; min-width: 0; }
+      #lv-emission small { display: block; color: #a4b6cd; margin-top: 4px; }
       #live #lv-blink { margin-top: 4px; width: 100%; }
       footer {
         flex: 0 0 auto;
@@ -785,9 +788,14 @@
       <button id="btn-fullscreen" type="button" class="ghost" title="切换全屏预览（Esc 退出全屏）">全屏预览</button>
     </header>
             <details class="cv-options" id="global-convert-options">
-      <summary>转换选项（贴图长边上限对 MHW / MHR 生效，MHWS 保持原尺寸；其余仅 MHW）</summary>
+      <summary>转换选项（贴图上限适用于 MHW 和 Rise，附加毛层仅适用于 Rise，其余仅 MHW）</summary>
       <div class="opt-grid">
         <label class="opt">贴图长边上限 <input id="cv-tex" type="range" min="0" max="4096" step="256" value="0" /><span class="v" id="cv-tex-v">原尺寸</span></label>
+        <label class="opt" title="有 FurTex 和方向贴图时生成附加毛发。em071 默认 UV 使用贴附毛束，其他模型使用分层近似。编辑原始网格或降低开销时取消勾选后重转。"><input id="rise-fur-shells" type="checkbox" checked /> Rise 转换附加毛层</label>
+        <label class="opt" title="生成的底绒贴图还受源贴图长边上限约束。独立毛束图集保持原规格。">Rise 底绒上限
+          <select id="rise-shell-size"><option>512</option><option selected>1024</option><option>2048</option></select>
+        </label>
+        <label class="opt" title="仍遵循贴图长边上限，关闭时沿用原有法线压缩策略"><input id="wilds-full-normal" type="checkbox" /> MHWS 法线不减半</label>
         <label class="opt">法线长边上限 <input id="cv-normal" type="range" min="0" max="4096" step="256" value="0" /><span class="v" id="cv-normal-v">原尺寸</span></label>
         <label class="opt">RMT 长边上限 <input id="cv-rmt" type="range" min="0" max="4096" step="256" value="0" /><span class="v" id="cv-rmt-v">原尺寸</span></label>
         <label class="opt">叠加层浓度 <input id="cv-blend" type="range" min="0" max="1" step="0.05" value="0.5" /><span class="v" id="cv-blend-v">0.5</span></label>
@@ -893,7 +901,9 @@
               <button id="btn-cv-browse" type="button" class="ghost">浏览…</button>
               <button id="btn-cv-detect" type="button">检测</button>
               <button id="btn-cv-preview-src" type="button" class="accent" title="直接把原模型按预览配置转成临时 GLB 并加载（首次几十秒：解析 + 贴图编码），不用先正式转换">预览原模型</button>
-              <label class="cv-orig" title="预览时贴图用原始分辨率（默认 512 + 快速编码）。原图更清晰，但预览更慢、临时 GLB 更大"><input id="cv-orig-tex" type="checkbox" /> 使用原图</label>
+              <label class="cv-orig" title="仅限 MHW 原模型预览，较大贴图需要更多时间和显存">预览贴图
+                <select id="cv-preview-size"><option>512</option><option>1024</option><option>2048</option><option value="0">原尺寸</option></select>
+              </label>
               <span id="cv-detect" class="hint"></span>
             </div>
           </div>
@@ -1041,6 +1051,13 @@
             <div class="convert-row">
               <span class="cv-label">tex-root</span>
               <input id="rise-texroot" value="" placeholder="含 natives 的根目录" />
+            </div>
+            <div class="convert-row">
+              <label class="cv-label" for="rise-source-size">源贴图上限</label>
+              <select id="rise-source-size">
+                <option value="512">512（默认）</option><option>1024</option><option>2048</option><option value="0">原尺寸</option>
+              </select>
+              <span>底绒上限沿用转换设置</span>
             </div>
             <div class="convert-row">
               <span class="cv-label">motlist</span>
@@ -1253,7 +1270,8 @@
 <label class="opt" title="物理地面碰撞：把「毛发/鳍垂到地下」的骨骼抬回地面。默认关闭 —— 游戏自己不做这一步，有些动作的毛发本来就该陷地，硬抬会撑离地面。需要展示不穿地时再勾。"><input id="lv-spring-ground" type="checkbox" /> 物理地面碰撞</label>
 <label class="opt" title="毛发地面钳制（顶点着色器）：把毛发网格的顶点世界 Y 钳到地面以上。默认关闭 —— 游戏不做，某些动作毛发该垂到地下，硬抬会变怪。需要展示不穿地时再勾。"><input id="lv-hair-clamp" type="checkbox" /> 毛发地面钳制</label>
             <label class="lv" title="normalTexture.scale，glTF 标准值是 1.0"><span>法线强度</span><input id="lv-normal" type="range" min="0" max="2.5" step="0.05" value="1" /><b id="lv-normal-v">1.00</b></label>
-<label class="lv" title="地面平面的透明度（0 = 完全隐藏）。调低/调没便于观察脚是否穿地或悬空"><span>地面透明度</span><input id="lv-ground-alpha" type="range" min="0" max="100" step="1" value="50" /><b id="lv-ground-alpha-v">50%</b></label>
+<label class="lv lv-cb" title="只控制平地和起伏地形的显示，不影响网格、脚部 IK 和碰撞"><input id="lv-ground-visible" type="checkbox" /><span>显示地面</span></label>
+<label class="lv" title="开启地面后，0% 为不透明，100% 为完全透明"><span>地面透明度</span><input id="lv-ground-alpha" type="range" min="0" max="100" step="1" value="50" /><b id="lv-ground-alpha-v">50%</b></label>
 <div class="row" style="margin-top:4px"><button id="btn-terrain" type="button" title="生成/移除程序化起伏地形（A5 射线测试）：脚按地形高度采样、斜坡上脚掌贴合坡面。再点一次恢复平地">生成起伏地形</button></div>
 <label class="lv" title="地形起伏幅度（米，0 = 平地）。生成的起伏幅度 = 该值（叠加三层噪声）"><span>地形幅度</span><input id="lv-terrain-amp" type="range" min="0" max="1.5" step="0.05" value="0.4" /><b id="lv-terrain-amp-v">0.40m</b></label>
 <label class="lv" title="地面颜色：同时控制平地与起伏地形；改色实时生效，生成/重建地形时也使用该颜色"><span>地面颜色</span><input id="lv-terrain-color" type="color" value="#3c4356" /></label>
@@ -1262,11 +1280,13 @@
 <label class="lv" title="地形平面尺寸（米，越大覆盖越广）"><span>地形尺寸</span><input id="lv-terrain-size" type="range" min="20" max="120" step="5" value="60" /><b id="lv-terrain-size-v">60m</b></label>
 <label class="lv" title="地形种子：点一次换一种起伏（已生成地形时自动重建）"><span>地形种子</span><button id="btn-terrain-seed" type="button">换种子 1</button></label>
             <label class="lv" title="Wilds 的 ColorLayer（脏污/改色层）强度。0 = 只看 ALBD 原色，1 = 按 mdf2 的四层叠加"><span>脏污层</span><input id="lv-dirty" type="range" min="0" max="1" step="0.05" value="1" /><b id="lv-dirty-v">1.00</b></label>
-            <label class="lv" title="mrl3 fMetalic（与 RMT 贴图的 B 通道相乘）"><span>金属度</span><input id="lv-metal" type="range" min="0" max="1" step="0.05" value="1" /><b id="lv-metal-v">1.00</b></label>
-            <label class="lv" title="mrl3 fRoughness（与 RMT 贴图的 G 通道相乘）"><span>粗糙度</span><input id="lv-rough" type="range" min="0" max="1" step="0.05" value="1" /><b id="lv-rough-v">1.00</b></label>
+            <label class="lv" title="MHW 各材质金属度倍率，1 保留原值。源 RMT 绿通道对应 glTF 蓝通道"><span>金属度</span><input id="lv-metal" type="range" min="0" max="1" step="0.05" value="1" /><b id="lv-metal-v">1.00</b></label>
+            <label class="lv" title="MHW 各材质粗糙度倍率，1 保留原值。源 RMT 红通道对应 glTF 绿通道"><span>粗糙度</span><input id="lv-rough" type="range" min="0" max="1" step="0.05" value="1" /><b id="lv-rough-v">1.00</b></label>
             <label class="lv" title="KHR_materials_transmission 的缩放。只作用于本来就写了透射的材质（转换时按 mrl3 fRefraction 判定）；模型里没有透射材质时这行是灰的"><span>透射</span><input id="lv-trans" type="range" min="0" max="1.5" step="0.05" value="1" /><b id="lv-trans-v">1.00</b></label>
             <label class="lv" title="高斯低通 σ（毫秒）。预览模型的动画是**未平滑**烘焙的，这里实时压平「走到关键帧附近慢半拍再猛冲」；导出时这个值会原样传给 convert.py 的 --anim-smooth-ms"><span>动画平滑</span><input id="lv-smooth" type="range" min="0" max="250" step="10" value="0" /><b id="lv-smooth-v">0ms</b></label>
             <label class="lv lv-cb"><input id="lv-double" type="checkbox" checked /><span>双面渲染</span></label>
+            <label class="lv lv-cb" id="lv-fur-row" style="display:none"><input id="lv-fur-shells" type="checkbox" checked /><span>显示 Rise 附加毛层</span></label>
+            <label class="lv" id="lv-fur-edge-row" style="display:none" title="仅用于 em071 基础毛片预览。低于阈值的区域完全透明，以上逐渐恢复。设为 0 查看原始透明度，不改导出文件。"><span>毛片透明阈值</span><input id="lv-fur-edge" type="range" min="0" max="0.95" step="0.01" value="0.50" /><b id="lv-fur-edge-v">0.50</b></label>
             <label class="lv lv-cb" title="腿部 IK 总开关。默认关闭：先看原始动画；需要贴地/锁脚时再手动启用（不同模型根骨位置不同，启用前请确认脚底与地面）。"><input id="lv-ik-enable" type="checkbox" /><span>启用腿部 IK</span></label>
             <label class="lv" title="IK 目标高度偏移（厘米）：负值把脚压向地面、正值抬起。脚底贴地闭环开启时会自动把脚底压到地面，这里保持 0 即可；只有关掉闭环时才需要手动凑偏移（082 旧实测约 -24cm）"><span>IK 贴地偏移</span><input id="lv-ik-offset" type="range" min="-40" max="40" step="1" value="0" /><b id="lv-ik-offset-v">0cm</b></label>
 <label class="lv lv-cb" title="开：四只脚都压到贴地高度（修正 mot 里没伸开的腿、消除浮空/侧倾，代价是抬脚动作被压平）；关：只把陷进地面的脚抬回来"><input id="lv-ik-lock" type="checkbox" checked /><span>腿部 IK 钉地</span></label>
@@ -1286,7 +1306,15 @@
               <summary>部件显示</summary>
               <div class="live-sec-hd">
                 <span id="lv-parts-note" class="live-note">按游戏数据 visibleCondition 分组</span>
-                <button id="lv-break" type="button" title="显示/隐藏 viscon >=200 的损伤、破坏部位（Mat_damage / PB / PartsBreak）。100~199 是正常细节补片（如翅膀补片），始终显示">破坏部位: 正常</button>
+                <button id="lv-break" type="button" title="切换破坏部位。带配对信息的部件会在完整和破损之间切换，其余细节补片保持原样">破坏部位: 正常</button>
+              </div>
+              <div id="lv-emission" hidden>
+                <div class="lv-part">
+                  <label for="lv-emit-slot">发光层</label>
+                  <select id="lv-emit-slot"></select>
+                  <label><input type="checkbox" id="lv-emit-solo"> 单独查看</label>
+                </div>
+                <small id="lv-emit-note"></small>
               </div>
               <div id="lv-parts"></div>
               <button id="lv-blink" type="button" title="临时显示眼皮 0.15 秒（验证眼皮部件是否正常）">眨眼预览</button>
@@ -1458,7 +1486,9 @@
     var request = {
       mesh: mesh, mdf: v('rise-mdf'), texRoot: v('rise-texroot'),
       motlist: v('rise-motlist'), clip: parseInt(v('rise-clip') || '0', 10) || 0,
-      physics: v('rise-physics'), out: out, scale: parseFloat(v('rise-scale') || '1.0'), texSize: 512
+      physics: v('rise-physics'), out: out, scale: parseFloat(v('rise-scale') || '1.0'),
+      texSize: Number(v('rise-source-size')), shellSize: Number(v('rise-shell-size')),
+      furShells: $('rise-fur-shells').checked
     };
     geometryPath = '';
     if (partialButton) partialButton.hidden = true;
@@ -1469,10 +1499,11 @@
       await window.studioGrantPath(mesh, 'read-file');
       await window.studioGrantPath(request.mdf, 'read-file');
       await window.studioGrantPath(request.texRoot, 'read-dir');
+      Object.assign(request, await window.riseDependencies(request.texRoot));
       await window.studioGrantPath(request.motlist, 'read-file');
       await window.studioGrantPath(request.physics, 'read-file');
       await window.studioGrantPath(out, 'write-file');
-      var r = await fetch('/api/rise-convert', {
+      var r = await window.studioRequest('/api/rise-convert', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(request)
@@ -1485,7 +1516,7 @@
         return;
       }
       if (!j.ok) { info.textContent = '失败：' + (j.error || '未知'); return; }
-      info.textContent = '完成：' + j.path + physicsResult(j);
+      info.textContent = '完成：' + j.path + physicsResult(j) + (j.materialInfo ? ' · ' + j.materialInfo : '');
       await window.studioPreviewSelection(j.path, selection, j.physics?.name);
     } catch (e) {
       info.textContent = '错误：' + e;
@@ -1509,7 +1540,7 @@
     info.textContent = '解析中…';
     try {
       await window.studioGrantPath(ctc, 'read-file');
-      var r = await fetch('/api/ctc', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      var r = await window.studioRequest('/api/ctc', { method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ctc: ctc }) });
       var j = await r.json();
       info.textContent = j.ok === false ? ('失败：' + (j.error || '')) :
@@ -1535,7 +1566,7 @@
       await window.studioGrantPath(ctc, 'read-file');
       await window.studioGrantPath(model, 'read-file');
       await window.studioGrantPath(out, 'write-file');
-      var r = await fetch('/api/ctc', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      var r = await window.studioRequest('/api/ctc', { method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ctc: ctc, bake: true, model: model, out: out,
           baseClip: clip === 'static' ? clip : clip ? Number(clip) : null }) });
       var j = await r.json();

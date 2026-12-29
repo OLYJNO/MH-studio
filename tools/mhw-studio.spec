@@ -5,9 +5,13 @@ from pathlib import Path
 from runpy import run_path
 
 ROOT = Path(SPECPATH).resolve().parent
-datas = [(str(ROOT / 'dist'), 'dist'),
-         (str(ROOT / 'tools/re_convert'), 'tools/re_convert')]
-datas += [(str(ROOT / 'package.json'), 'MH-studio')]
+datas = [(str(ROOT / 'dist'), 'dist')]
+# Local interpreter caches are not runtime inputs for the frozen worker.
+datas += [(str(file), file.parent.relative_to(ROOT).as_posix())
+          for file in sorted((ROOT / 'tools/re_convert').rglob('*'))
+          if file.is_file() and '__pycache__' not in file.parts
+          and file.suffix.lower() not in {'.pyc', '.pyo'}]
+datas += [(str(ROOT / name), 'MH-studio') for name in ('package.json', 'LICENSE')]
 worker_files = run_path(str(ROOT / 'tools/studio_legacy_worker.py'))['FROZEN_TOOL_FILES']
 datas += [(str(ROOT / 'tools/re_rise' / file), 'tools/re_rise') for file in worker_files]
 binaries = []

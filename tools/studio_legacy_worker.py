@@ -24,7 +24,7 @@ _BAKE_FILES = ("legacy_chain_bake.py", "mot_glb.py", "noesis_mot.py", "concat_an
 _SUPPORT_FILES = {
     "ctcInspect": (),
     "ctcBake": _BAKE_FILES,
-    "riseGeometry": ("mesh.py", "mdf.py", "tex.py"),
+    "riseGeometry": ("mesh.py", "mdf.py", "tex.py", "fur_cards.py"),
     "riseAnimation": ("noesis_mot.py",),
     "riseAnimMix": ("noesis_mot.py",),
     "risePhysics": (*_BAKE_FILES, "chain.py", "chain_tables.py"),

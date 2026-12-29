@@ -36,6 +36,8 @@ class Material:
         self.shader_type = 0
         self.flags = 0
         self.textures = []  # (type, path)
+        self.props = {}
+        self.mmtr = ""
 
 
 class Mdf:
@@ -87,6 +89,18 @@ class Mdf:
             m.shader_type = shader_type
             m.flags = flags
             m.name_hash = name_hash
+            if 0 < mmtr_path < len(b):
+                m.mmtr = read_utf16(b, mmtr_path)
+            # Rise MDF 23 的属性头为名称指针、两个哈希、块内字节偏移、浮点数个数。
+            if self.version == 23 and 0 < prop_headers and 0 < prop_data:
+                for k in range(min(prop_count, (len(b) - prop_headers) // 24)):
+                    key, rel, width = struct.unpack_from("<Q8xIH", b, prop_headers + 24 * k)
+                    end = rel + width * 4
+                    if not (0 < key < len(b) and 1 <= width <= 4
+                            and end <= prop_block and prop_data + end <= len(b)):
+                        continue
+                    values = struct.unpack_from(f"<{width}f", b, prop_data + rel)
+                    m.props[read_utf16(b, key)] = values[0] if width == 1 else values
             for t in range(tex_count):
                 t_off = tex_headers + t * (32 if self.version >= 13 else 24)
                 type_off = _u64(b, t_off)

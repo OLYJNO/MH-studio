@@ -18,13 +18,15 @@ import json
 import os
 import shutil
 import sys
+import tempfile
 from pathlib import Path
 
 _TOOLS = Path(__file__).resolve().parent
 if str(_TOOLS) not in sys.path:
     sys.path.insert(0, str(_TOOLS))
 
-from wilds_layout import TEXTURE_CACHE_DIR, ch90_inputs, ch90_source_dirs, find_mdf2  # noqa: E402
+from wilds_layout import (TEXTURE_CACHE_DIR, ch90_inputs, ch90_source_dirs, find_mdf2,
+                          has_cached_png, legacy_textures, texture_plan, cached_texture)  # noqa: E402
 import mdf2json  # noqa: E402
 import convert_textures  # noqa: E402
 
@@ -36,25 +38,6 @@ def _atomic_write_json(path, payload):
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(payload, f, ensure_ascii=False, indent=1)
     os.replace(tmp, path)
-
-
-def _resolve_tex(stm_root, rel):
-    """mdf 里的贴图路径 → 实际 .tex.xxx 文件（没有返回 None）。"""
-    rel = str(rel or "").replace("\\", "/").lstrip("/")
-    if not rel:
-        return None
-    base = Path(stm_root) / rel
-    if base.is_file():
-        return base
-    direct = base.parent / (base.name + ".241106027")
-    if direct.is_file():
-        return direct
-    if base.parent.is_dir() and base.name:
-        hits = sorted(base.parent.glob(base.name + ".*"))
-        for hit in hits:
-            if hit.is_file():
-                return hit
-    return None
 
 
 def _copy_shared_pngs(tex_out, stems, workspace):
@@ -125,40 +108,47 @@ def prepare(cid, stm_root, workspace, subdir="0000", log=print, char_cls="ch90")
 
     # ---- 2) 贴图目录 ----
     tex_out = Path(inputs["textures"])
-    have_png = tex_out.is_dir() and any(tex_out.glob("*.png"))
+    have_png = has_cached_png(tex_out)
     # 旧版把贴图缓存放在 模型/wilds/ 下：存在旧缓存时复制到新目录复用（不再写入旧目录）
-    legacy_tex = Path(workspace) / "模型" / "wilds" / tex_out.name
-    if not have_png and legacy_tex.is_dir() and any(legacy_tex.glob("*.png")):
+    legacy_tex = legacy_textures(workspace, inputs)
+    if not have_png and has_cached_png(legacy_tex):
         try:
             tex_out.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copytree(legacy_tex, tex_out, dirs_exist_ok=True)
+            # Never expose a half-copied directory as a cache hit after interruption.
+            with tempfile.TemporaryDirectory(dir=tex_out.parent, prefix=".migrate-") as tmp:
+                staged = Path(tmp) / "png"
+                def skip_links(folder, names):
+                    paths = (Path(folder) / name for name in names)
+                    return [p.name for p in paths if p.is_symlink()
+                            or getattr(p, "is_junction", lambda: False)()]
+
+                shutil.copytree(legacy_tex, staged, ignore=skip_links)
+                if not has_cached_png(staged):
+                    raise OSError("旧版缓存已变更")
+                if tex_out.is_dir():
+                    tex_out.rmdir()  # Only an empty directory may be replaced.
+                staged.rename(tex_out)
             report["generated"].append("textures-from-legacy")
             log("[prep] 复用旧版贴图缓存：%s → %s" % (legacy_tex, tex_out))
-            have_png = tex_out.is_dir() and any(tex_out.glob("*.png"))
+            have_png = True
         except OSError as exc:
             report["warnings"].append("复用旧版贴图缓存失败：%s" % exc)
-    if not have_png:
-        dirs = ch90_source_dirs(cid, stm_root, subdir, char_cls)
-        extra = []
-        if rows:
-            for row in rows:
-                for slot in row.get("tex") or ():
-                    hit = _resolve_tex(stm_root, slot.get("path"))
-                    if hit is not None:
-                        extra.append(str(hit))
-        sources = [str(dirs["stream_tex"]), str(dirs["art_tex"])]
-        if not any(os.path.isdir(d) for d in sources) and not extra:
             report["ok"] = False
-            report["warnings"].append("找不到原始贴图（解包时需勾选「贴图」）")
             return report
-        log("[prep] 转换贴图（首次较慢）→ %s" % tex_out)
-        stats = convert_textures.convert_dirs(sources, str(tex_out), extra_files=extra)
-        report["generated"].append("textures")
+    plan = texture_plan(inputs, stm_root, rows)
+    if not plan and not have_png:
+        report["ok"] = False
+        report["warnings"].append("找不到原始贴图（解包时需勾选「贴图」）")
+        return report
+    if any(not cached_texture(tex_out / rel) for rel in plan):
+        log("[prep] 补齐贴图 → %s" % tex_out)
+        stats = convert_textures.convert_plan(plan, tex_out)
         report["textureStats"] = stats
-        if not stats.get("ok"):
+        if not stats["ok"]:
             report["ok"] = False
-            report["warnings"].append(stats.get("error") or "贴图转换失败")
+            report["warnings"].append(stats["error"])
             return report
+        report["generated"].append("textures")
     # 共享贴图兜底（MasterMaterial 等不在模型目录里，解包可能没带）
     if rows:
         stems = []
